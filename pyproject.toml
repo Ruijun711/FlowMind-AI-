@@ -1,0 +1,10 @@
+[project]
+name = "flowmind"
+version = "0.1.0"
+description = "LINE message to Google Calendar assistant (MVP)"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--basetemp=.pytest_tmp"
