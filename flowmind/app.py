@@ -62,6 +62,9 @@ def create_app(
             log.exception("extraction failed")
             reply(token, cards.text(MSG_ERROR))
             return
+        if result.failed:
+            reply(token, cards.text(MSG_ERROR))
+            return
         if result.draft is None:
             reply(token, cards.text(MSG_NO_EVENT))
             return

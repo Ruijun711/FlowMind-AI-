@@ -49,6 +49,10 @@ def main() -> None:
     for s in samples:
         result = extractor.extract(s["text"], REFERENCE_NOW)
         ok, got = score(s, result.draft)
+        if result.failed:  # provider failure never counts as a correct answer
+            ok, got = False, f"辨識失敗（{result.reason}）"
+        elif result.draft is None and result.claimed_event:  # unusable date is not "no event"
+            ok, got = False, "判定為行程但日期無法使用"
         correct += ok
         print(f"{'✓' if ok else '✗'} #{s['id']:>2} {s['text']}\n     預期 {s.get('start', '無行程')}｜得到 {got}")
     rate = correct / len(samples)

@@ -3,12 +3,13 @@ import hashlib
 import hmac
 import json
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from flowmind.app import MSG_ERROR, MSG_NO_EVENT, create_app
-from flowmind.extractor import ExtractResult
+from flowmind.extractor import ClaudeExtractor, ExtractResult
 from flowmind.models import TAIPEI, EventDraft, ExtractionOutput
 from flowmind.store import DraftStore
 
@@ -49,14 +50,30 @@ class FakeCalendar:
         return "https://calendar.google.com/event?eid=1"
 
 
-@pytest.fixture
-def env(tmp_path):
-    ext, line, cal = FakeExtractor(), FakeLine(), FakeCalendar()
-    store = DraftStore(str(tmp_path / "app.db"))
-    app = create_app(channel_secret=SECRET, allowed_user_ids=frozenset({USER}), extractor=ext,
+class SpyStore(DraftStore):
+    def __init__(self, path):
+        super().__init__(path)
+        self.created = []
+
+    def create(self, user_id, draft):
+        self.created.append(draft)
+        return super().create(user_id, draft)
+
+
+def make_app(tmp_path, extractor):
+    line, cal = FakeLine(), FakeCalendar()
+    store = SpyStore(str(tmp_path / "app.db"))
+    app = create_app(channel_secret=SECRET, allowed_user_ids=frozenset({USER}), extractor=extractor,
                      line=line, calendar=cal, store=store,
                      clock=lambda: datetime(2026, 12, 16, 10, 0, tzinfo=TAIPEI))
-    return TestClient(app), ext, line, cal, store
+    return TestClient(app), line, cal, store
+
+
+@pytest.fixture
+def env(tmp_path):
+    ext = FakeExtractor()
+    client, line, cal, store = make_app(tmp_path, ext)
+    return client, ext, line, cal, store
 
 
 def post(client, *events, secret=SECRET):
@@ -98,6 +115,28 @@ def test_text_with_event_replies_card(env):
     assert token == "r1" and messages[0]["type"] == "flex"
     assert store.get(last_draft_id(line)).status == "pending"
     assert cal.inserted == []  # nothing written before confirmation
+
+
+def fake_provider(stop_reason, parsed_output):
+    response = SimpleNamespace(stop_reason=stop_reason, parsed_output=parsed_output, stop_details=None)
+    return SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(parse=lambda **kw: response)))
+
+
+CHAT_OUTPUT = ExtractionOutput(is_event=False, title="", start="", end="", all_day=False,
+                               location="", confidence="high", reason="refusal")
+
+
+@pytest.mark.parametrize("stop_reason, parsed_output, expected", [
+    ("refusal", None, MSG_ERROR),
+    ("max_tokens", None, MSG_ERROR),
+    ("end_turn", CHAT_OUTPUT, MSG_NO_EVENT),  # genuine chat, even with reason text "refusal"
+], ids=["refusal", "max_tokens_no_output", "genuine_chat"])
+def test_model_outcome_reply_without_draft_or_calendar(tmp_path, stop_reason, parsed_output, expected):
+    extractor = ClaudeExtractor(client=fake_provider(stop_reason, parsed_output))
+    client, line, cal, store = make_app(tmp_path, extractor)
+    post(client, text_event("哈哈你今天好好笑喔"))
+    assert [(m["type"], m.get("text")) for m in line.replies[-1][1]] == [("text", expected)]
+    assert store.created == [] and cal.inserted == []
 
 
 def test_text_without_event(env):

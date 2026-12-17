@@ -34,6 +34,8 @@ SYSTEM_PROMPT = """你是行程辨識助理。使用者會轉傳一則聊天訊�
 class ExtractResult:
     draft: EventDraft | None
     reason: str
+    failed: bool = False  # provider gave no usable answer (refusal / no parsed output)
+    claimed_event: bool = False  # model said is_event=True (even if the date was unusable)
 
 
 def build_user_prompt(text: str, now: datetime, days: int = 28) -> str:
@@ -69,8 +71,10 @@ class ClaudeExtractor:
         )
         if response.stop_reason == "refusal":
             log.warning("extraction refused: %s", getattr(response, "stop_details", None))
-            return ExtractResult(None, "refusal")
+            return ExtractResult(None, "refusal", failed=True)
         out = response.parsed_output
         if out is None:
-            return ExtractResult(None, f"no parsed output (stop_reason={response.stop_reason})")
-        return ExtractResult(EventDraft.from_output(out, source_text=text), out.reason)
+            return ExtractResult(None, f"no parsed output (stop_reason={response.stop_reason})",
+                                 failed=True)
+        return ExtractResult(EventDraft.from_output(out, source_text=text), out.reason,
+                             claimed_event=out.is_event)
