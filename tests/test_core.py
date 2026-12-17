@@ -181,3 +181,60 @@ def test_drafts_saved_before_end_adjusted_field_still_load(tmp_path):
     d = EventDraft.from_output(out(), "x").to_dict()
     del d["end_adjusted"]  # rows written by earlier versions
     assert EventDraft.from_dict(d).end_adjusted is False
+
+
+# ---- store: write lease and schema upgrade --------------------------------
+def test_store_upgrades_old_schema_and_marks_old_rows_legacy(tmp_path):
+    import sqlite3
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path)
+    conn.execute("""CREATE TABLE drafts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, payload TEXT NOT NULL,
+                    status TEXT NOT NULL, calendar_link TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
+    import json
+    conn.execute("INSERT INTO drafts VALUES ('old', 'U1', ?, 'pending', '', '2026-12-01')",
+                 (json.dumps({k: v for k, v in EventDraft.from_output(out(), "x").to_dict().items()
+                              if k != "end_adjusted"}),))
+    conn.commit(); conn.close()
+    store = DraftStore(path)
+    assert store.get("old").write_version == 0
+    assert not store.claim_insert("old", "U1", "a")
+    new_id = store.create("U1", EventDraft.from_output(out(), "x"))
+    assert store.get(new_id).write_version == 1 and store.claim_insert(new_id, "U1", "a")
+
+
+def test_store_lease_blocks_second_claim_until_expired(tmp_path):
+    from datetime import timedelta, timezone
+    store = DraftStore(str(tmp_path / "t.db"))
+    draft_id = store.create("U1", EventDraft.from_output(out(), "x"))
+    t0 = datetime(2026, 12, 16, 2, 0, tzinfo=timezone.utc)
+    assert store.claim_insert(draft_id, "U1", "a", now=t0)
+    assert not store.claim_insert(draft_id, "U1", "b", now=t0 + timedelta(minutes=4))
+    assert not store.claim_insert(draft_id, "U2", "c", now=t0 + timedelta(minutes=6))
+    assert store.claim_insert(draft_id, "U1", "b", now=t0 + timedelta(minutes=6))
+    assert not store.release_insert(draft_id, "a") and store.release_insert(draft_id, "b")
+    assert store.get(draft_id).status == PENDING
+
+
+def test_concurrent_upgrade_of_old_database_does_not_fail(tmp_path):
+    import sqlite3
+    import threading
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path)
+    conn.execute("""CREATE TABLE drafts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, payload TEXT NOT NULL,
+                    status TEXT NOT NULL, calendar_link TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)""")
+    conn.commit(); conn.close()
+    errors, start = [], threading.Barrier(8)
+
+    def open_store():
+        start.wait()
+        try:
+            DraftStore(path)
+        except Exception as e:  # e.g. "duplicate column name"
+            errors.append(e)
+
+    threads = [threading.Thread(target=open_store) for _ in range(8)]
+    for t in threads: t.start()
+    for t in threads: t.join(10)
+    assert errors == []
+    cols = {r[1] for r in sqlite3.connect(path).execute("PRAGMA table_info(drafts)")}
+    assert {"attempt_id", "attempt_started", "write_version"} <= cols

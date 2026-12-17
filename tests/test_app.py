@@ -2,14 +2,15 @@ import base64
 import hashlib
 import hmac
 import json
-from datetime import datetime
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from flowmind.app import (MSG_CALENDAR_CONFLICT, MSG_CALENDAR_UNKNOWN, MSG_ERROR, MSG_NO_EVENT,
-                          create_app)
+from flowmind.app import (MSG_CALENDAR_CONFLICT, MSG_CALENDAR_UNKNOWN, MSG_ERROR, MSG_IN_PROGRESS,
+                          MSG_ADDED_AFTER_IGNORE, MSG_LEGACY_DRAFT, MSG_NO_EVENT, create_app)
 from flowmind.calendar_client import CalendarConflict
 from flowmind.extractor import ClaudeExtractor, ExtractResult
 from flowmind.models import TAIPEI, EventDraft, ExtractionOutput
@@ -52,6 +53,7 @@ class FakeCalendar:
         self.fail = False  # fails before anything is written
         self.lose_response = False  # writes the event, then the response never arrives
         self.conflict = False  # the event id is taken by a deleted or foreign event
+        self.link = None  # None: a link per draft; "": Google returned no htmlLink
 
     @property
     def inserted(self):
@@ -66,7 +68,7 @@ class FakeCalendar:
         self.events.setdefault(draft_id, draft)
         if self.lose_response:
             raise TimeoutError("response lost")
-        return f"https://calendar.google.com/event?eid={draft_id}"
+        return f"https://calendar.google.com/event?eid={draft_id}" if self.link is None else self.link
 
 
 class SpyStore(DraftStore):
@@ -238,10 +240,41 @@ def test_written_but_response_lost_then_retry_keeps_one_event(env):
     assert store.get(draft_id).status == "confirmed"
 
 
-def test_confirm_resumes_attempt_interrupted_before_link_saved(env):
+def stale(minutes=10):
+    return datetime.now(timezone.utc) - timedelta(minutes=minutes)
+
+
+def test_click_while_another_attempt_is_writing_does_not_write(env):
     client, ext, line, cal, store = env
     draft_id = new_draft(client, ext, line)
-    store.transition(draft_id, USER, "pending", "confirmed")  # server died mid-insert
+    assert store.claim_insert(draft_id, USER, "attempt-A")  # first click still in flight
+    post(client, postback("confirm", draft_id))
+    post(client, postback("ignore", draft_id, token="r3"))
+    assert cal.calls == 0
+    assert all(r[1][0]["text"] == MSG_IN_PROGRESS for r in line.replies[-2:])
+    assert store.get(draft_id).status == "inserting"
+
+
+def test_failed_click_cannot_undo_a_successful_one(env):
+    """Codex H1: A succeeds; a later failure of another click must not reopen the draft."""
+    client, ext, line, cal, store = env
+    draft_id = new_draft(client, ext, line)
+    assert store.claim_insert(draft_id, USER, "attempt-A", now=stale())  # A stalls past lease
+    cal.lose_response = True
+    post(client, postback("confirm", draft_id))  # B takes over, then times out
+    assert store.get(draft_id).status == "pending"
+    assert not store.release_insert(draft_id, "attempt-A")  # A's late failure is ignored
+    cal.lose_response = False
+    post(client, postback("confirm", draft_id, token="r3"))
+    store.finish_insert(draft_id, "late-link-from-A")  # A's late success is harmless
+    assert not store.release_insert(draft_id, "attempt-A")
+    assert store.get(draft_id).status == "confirmed" and len(cal.inserted) == 1
+
+
+def test_attempt_that_stopped_mid_write_is_resumed_after_lease(env):
+    client, ext, line, cal, store = env
+    draft_id = new_draft(client, ext, line)
+    assert store.claim_insert(draft_id, USER, "crashed", now=stale())  # server died mid-insert
     post(client, postback("confirm", draft_id))
     post(client, postback("confirm", draft_id, token="r3"))
     assert len(cal.inserted) == 1 and cal.calls == 1
@@ -252,9 +285,55 @@ def test_confirm_resumes_attempt_interrupted_before_link_saved(env):
 def test_interrupted_draft_cannot_be_finished_by_another_user(tmp_path):
     client, line, cal, store = make_app_two_users(tmp_path)
     draft_id = store.create(USER, EventDraft.from_output(event_output(), "聚餐"))
-    store.transition(draft_id, USER, "pending", "confirmed")
+    assert store.claim_insert(draft_id, USER, "crashed", now=stale())
     post(client, postback("confirm", draft_id, user=OTHER))
     assert cal.calls == 0 and "找不到" in line.replies[-1][1][0]["text"]
+
+
+def test_success_without_link_is_final(env):
+    """Codex M1: completion is the confirmed state, not the presence of a link."""
+    client, ext, line, cal, store = env
+    draft_id = new_draft(client, ext, line)
+    cal.link = ""
+    post(client, postback("confirm", draft_id))
+    assert "已加入日曆" in line.replies[-1][1][0]["text"]
+    cal.fail = True
+    post(client, postback("confirm", draft_id, token="r3"))
+    assert cal.calls == 1 and "已經加入日曆了" in line.replies[-1][1][0]["text"]
+    assert store.get(draft_id).status == "confirmed"
+
+
+def legacy_draft(store, status="pending", link=""):
+    """A row written before idempotent writes: write_version 0."""
+    draft_id = store.create(USER, EventDraft.from_output(event_output(), "聚餐"))
+    with closing(store._conn()) as conn, conn:
+        conn.execute("UPDATE drafts SET write_version = 0, status = ?, calendar_link = ? WHERE id = ?",
+                     (status, link, draft_id))
+    return draft_id
+
+
+@pytest.mark.parametrize("status", ["pending", "confirmed"])
+def test_legacy_draft_is_not_written_automatically(env, status):
+    """Codex H2: an old draft may already have an event under a Google-assigned id."""
+    client, _, line, cal, store = env
+    draft_id = legacy_draft(store, status)
+    post(client, postback("confirm", draft_id))
+    assert cal.calls == 0 and line.replies[-1][1][0]["text"] == MSG_LEGACY_DRAFT
+    assert store.get(draft_id).status == status
+
+
+def test_legacy_confirmed_with_link_still_reports_added(env):
+    client, _, line, cal, store = env
+    draft_id = legacy_draft(store, "confirmed", "https://calendar.google.com/old")
+    post(client, postback("confirm", draft_id))
+    assert cal.calls == 0 and "已經加入日曆了" in line.replies[-1][1][0]["text"]
+
+
+def test_legacy_draft_can_still_be_ignored(env):
+    client, _, line, cal, store = env
+    draft_id = legacy_draft(store)
+    post(client, postback("ignore", draft_id))
+    assert store.get(draft_id).status == "ignored" and cal.calls == 0
 
 
 def test_calendar_conflict_is_not_reported_as_success(env):
@@ -382,3 +461,122 @@ def test_card_shows_year_for_next_year_dates(env):
     post(client, text_event("期末報告 1/8 繳交"))
     body = line.replies[-1][1][0]["contents"]["body"]["contents"]
     assert "🕐 2027/1/8（五） 全天" in [c["text"] for c in body]
+
+
+# ---- FM-06 prep: timing log without private data -------------------------
+def test_timing_log_has_durations_but_no_text_or_ids(env, caplog):
+    client, ext, line, *_ = env
+    ext.next = event_output()
+    ev = text_event("下禮拜三晚上七點在公館聚餐", token="secret-reply-token")
+    ev["timestamp"] = int(datetime(2026, 12, 16, 9, 59, 58, tzinfo=TAIPEI).timestamp() * 1000)
+    with caplog.at_level("INFO", logger="flowmind.app"):
+        post(client, ev)
+    timing = [r.getMessage() for r in caplog.records if r.getMessage().startswith("timing")]
+    assert len(timing) == 1
+    msg = timing[0]
+    assert "outcome=card" in msg and "reply_ok=True" in msg and "line_to_reply_ms=2000" in msg
+    assert "extract_ms=" in msg
+    for private in ("聚餐", "公館", USER, "secret-reply-token"):
+        assert private not in caplog.text
+
+
+def test_timing_log_records_failed_reply(env, caplog):
+    client, ext, line, *_ = env
+    line.reply = lambda token, messages: (_ for _ in ()).throw(RuntimeError("expired token"))
+    with caplog.at_level("INFO", logger="flowmind.app"):
+        post(client, text_event("哈哈"))
+    assert any("outcome=no_event" in r.getMessage() and "reply_ok=False" in r.getMessage()
+               and "line_to_reply_ms=None" in r.getMessage() for r in caplog.records)
+
+
+def test_truly_concurrent_double_click_writes_once(env):
+    """Codex H1/M3: two requests in parallel threads; the second arrives mid-write."""
+    import threading
+    client, ext, line, cal, store = env
+    draft_id = new_draft(client, ext, line)
+    entered, release = threading.Event(), threading.Event()
+    original = cal.insert
+
+    def slow_insert(draft, did):
+        entered.set()
+        assert release.wait(5)
+        return original(draft, did)
+
+    cal.insert = slow_insert
+    first = threading.Thread(target=post, args=(TestClient(client.app), postback("confirm", draft_id, token="A")))
+    first.start()
+    assert entered.wait(5)
+    post(TestClient(client.app), postback("confirm", draft_id, token="B"))
+    release.set()
+    first.join(5)
+    by_token = {token: msgs[0]["text"] for token, msgs in line.replies if token in ("A", "B")}
+    assert by_token["B"] == MSG_IN_PROGRESS and "已加入日曆" in by_token["A"]
+    assert cal.calls == 1 and store.get(draft_id).status == "confirmed"
+
+
+# ---- Codex round 2: expired-lease interleavings and log privacy ----------
+def expire_lease(store, draft_id):
+    with closing(store._conn()) as conn, conn:
+        conn.execute("UPDATE drafts SET attempt_started = '2000-01-01T00:00:00.000000+00:00' WHERE id = ?",
+                     (draft_id,))
+
+
+def test_late_success_after_user_ignored_keeps_ignored_and_says_event_exists(env):
+    """A stalls past its lease; B takes over and fails; the user ignores; then A succeeds."""
+    client, ext, line, cal, store = env
+    draft_id = new_draft(client, ext, line)
+    original = cal.insert
+
+    def stalled_then_succeeds(draft, did):
+        expire_lease(store, did)
+        assert store.claim_insert(did, USER, "attempt-B") and store.release_insert(did, "attempt-B")
+        assert store.transition(did, USER, "pending", "ignored")
+        return original(draft, did)
+
+    cal.insert = stalled_then_succeeds
+    post(client, postback("confirm", draft_id))
+    assert line.replies[-1][1][0]["text"].startswith(MSG_ADDED_AFTER_IGNORE)
+    assert store.get(draft_id).status == "ignored"
+
+
+def test_failure_after_another_attempt_succeeded_reports_success_state(env):
+    """B holds the lease, A's late success lands, then B fails: B must not say 'failed'."""
+    client, ext, line, cal, store = env
+    draft_id = new_draft(client, ext, line)
+
+    def other_attempt_finishes_then_this_fails(draft, did):
+        store.finish_insert(did, "https://calendar.google.com/from-A")
+        raise TimeoutError("lost")
+
+    cal.insert = other_attempt_finishes_then_this_fails
+    post(client, postback("confirm", draft_id))
+    assert "已經加入日曆了" in line.replies[-1][1][0]["text"]
+    stored = store.get(draft_id)
+    assert stored.status == "confirmed" and stored.calendar_link.endswith("from-A")
+
+
+def test_first_link_is_kept_when_a_late_attempt_also_finishes(env):
+    client, ext, line, cal, store = env
+    draft_id = new_draft(client, ext, line)
+    post(client, postback("confirm", draft_id))
+    first_link = store.get(draft_id).calendar_link
+    assert store.finish_insert(draft_id, "https://other") == "confirmed"
+    assert store.get(draft_id).calendar_link == first_link
+
+
+def test_error_logs_never_contain_text_user_id_or_tokens(env, caplog):
+    client, ext, line, cal, store = env
+    secret_text = "機密：明天下午三點在醫院回診"
+    ext_fail = RuntimeError(f"bad input {secret_text} from {USER}")
+    ext.extract = lambda text, now: (_ for _ in ()).throw(ext_fail)
+    line.reply = lambda token, messages: (_ for _ in ()).throw(RuntimeError(f"token {token} expired"))
+    with caplog.at_level("DEBUG"):
+        post(client, text_event(secret_text, token="reply-token-SECRET"))
+        ext.extract = FakeExtractor().extract
+        draft_id = store.create(USER, EventDraft.from_output(event_output(), secret_text))
+        cal.insert = lambda draft, did: (_ for _ in ()).throw(RuntimeError(f"{draft.source_text} {did}"))
+        post(client, postback("confirm", draft_id, token="reply-token-SECRET2"))
+    assert "extraction failed: RuntimeError" in caplog.text
+    assert "calendar insert failed: RuntimeError" in caplog.text
+    for private in (secret_text, USER, "reply-token-SECRET", draft_id):
+        assert private not in caplog.text

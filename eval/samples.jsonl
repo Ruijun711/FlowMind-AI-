@@ -2,7 +2,7 @@
 {"id": 2, "text": "這週五下午兩點系上專題報告，記得帶筆電", "is_event": true, "start": "2026-12-18T14:00", "all_day": false}
 {"id": 3, "text": "下禮拜三晚上七點聚餐，地點在公館那間火鍋", "is_event": true, "start": "2026-12-23T19:00", "all_day": false}
 {"id": 4, "text": "12/24 晚上 8 點交換禮物喔🎁", "is_event": true, "start": "2026-12-24T20:00", "all_day": false}
-{"id": 5, "text": "面試時間改到 12月22日（一）上午10:30，地點台北市信義區松仁路100號", "is_event": true, "start": "2026-12-22T10:30", "all_day": false}
+{"id": 5, "text": "面試時間改到 12月22日（一）上午10:30，地點台北市信義區松仁路100號", "is_event": true, "start": "2026-12-22T10:30", "all_day": false, "note": "訊息寫星期一，但 2026-12-22 是星期二；以數字日期計分"}
 {"id": 6, "text": "後天中午12點一起吃午餐？", "is_event": true, "start": "2026-12-18T12:00", "all_day": false}
 {"id": 7, "text": "期末報告 1/8 繳交", "is_event": true, "start": "2027-01-08", "all_day": true}
 {"id": 8, "text": "週六早上九點半在操場集合打球", "is_event": true, "start": "2026-12-19T09:30", "all_day": false}

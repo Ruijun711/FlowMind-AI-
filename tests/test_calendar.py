@@ -91,3 +91,13 @@ def test_other_http_errors_propagate(monkeypatch):
     with pytest.raises(HttpError):
         calendar(monkeypatch, events).insert(draft(), DRAFT_ID)
     assert events.got == []
+
+
+@pytest.mark.parametrize("get_error", [http_error(404), http_error(410), http_error(503), TimeoutError()],
+                         ids=["404", "410", "503", "timeout"])
+def test_lookup_failure_after_409_is_never_success(monkeypatch, get_error):
+    """Codex M3: if the existing event cannot be read back, the outcome stays unknown."""
+    events = FakeEvents(http_error(409), get_error)
+    with pytest.raises(type(get_error)) as info:  # the lookup error itself, never a result
+        calendar(monkeypatch, events).insert(draft(), DRAFT_ID)
+    assert info.value is get_error and not isinstance(info.value, CalendarConflict)

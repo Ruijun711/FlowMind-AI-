@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -54,7 +55,7 @@ CHAT = response(parsed=output(False, reason="refusal"))
 BAD_DATE = response(parsed=output(True, start="not-a-date"))
 
 
-def run_main(monkeypatch, capsys, overrides):
+def run_main(monkeypatch, capsys, overrides, extra_args=()):
     """All samples answered correctly except `overrides` {sample id: provider response}.
 
     Responses are served in sample-file order; no inspection of the prompt."""
@@ -67,11 +68,14 @@ def run_main(monkeypatch, capsys, overrides):
 
     def parse(**kwargs):
         calls.append(kwargs)
-        return responses[len(calls) - 1]
+        answer = responses[len(calls) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(parse=parse)))
     monkeypatch.setattr("anthropic.Anthropic", lambda *a, **k: client)
-    monkeypatch.setattr(sys, "argv", ["run_eval.py", str(SAMPLES)])
+    monkeypatch.setattr(sys, "argv", ["run_eval.py", str(SAMPLES), *extra_args])
     with pytest.raises(SystemExit) as exit_info:
         run_eval.main()
     assert len(calls) == len(samples) == 20  # every sample processed despite failures
@@ -88,3 +92,41 @@ def test_failed_chat_scores_zero_and_17_of_20_fails(monkeypatch, capsys, chat_fa
 def test_failures_stay_in_denominator_and_18_of_20_passes(monkeypatch, capsys):
     code, out = run_main(monkeypatch, capsys, {1: REFUSAL, 2: MAX_TOKENS, 10: CHAT})
     assert "18/20" in out and code == 0
+
+
+def test_api_error_counts_as_wrong_and_run_continues(monkeypatch, capsys):
+    code, out = run_main(monkeypatch, capsys, {3: RuntimeError("overloaded"), 4: RuntimeError("x")})
+    assert "18/20" in out and code == 0 and "呼叫失敗（RuntimeError）" in out
+
+
+def test_contradictory_sample_5_is_listed_separately(monkeypatch, capsys):
+    _, out = run_main(monkeypatch, capsys, {})
+    assert "另列 #5：✓" in out and "星期二" in out
+    _, out = run_main(monkeypatch, capsys, {5: MISSED})
+    assert "另列 #5：✗" in out
+
+
+def test_out_file_records_results_without_secrets(monkeypatch, capsys, tmp_path):
+    target = tmp_path / "result.json"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-should-not-appear")
+    run_main(monkeypatch, capsys, {1: MISSED}, extra_args=["--out", str(target)])
+    data = json.loads(target.read_text(encoding="utf-8"))
+    assert data["correct"] == 19 and data["total"] == 20 and data["passed"] is True
+    assert data["samples"][0]["ok"] is False and "sk-" not in target.read_text(encoding="utf-8")
+
+
+def test_out_into_missing_nested_folder_is_created(monkeypatch, capsys, tmp_path):
+    target = tmp_path / "results" / "2026" / "fixed.json"
+    run_main(monkeypatch, capsys, {}, extra_args=["--out", str(target)])
+    assert json.loads(target.read_text(encoding="utf-8"))["correct"] == 20
+
+
+def test_unwritable_out_fails_before_any_paid_call(monkeypatch, tmp_path):
+    calls = []
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(
+        parse=lambda **kw: calls.append(kw))))
+    monkeypatch.setattr("anthropic.Anthropic", lambda *a, **k: client)
+    monkeypatch.setattr(sys, "argv", ["run_eval.py", str(SAMPLES), "--out", str(tmp_path)])  # a folder
+    with pytest.raises(OSError):
+        run_eval.main()
+    assert calls == []

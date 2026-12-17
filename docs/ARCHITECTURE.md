@@ -42,6 +42,6 @@ sequenceDiagram
 
 - **AI 只產生草稿**：一定經過使用者按鈕確認才寫入日曆。
 - **先回 200 再處理**：LINE webhook 要求快速回應，Claude 呼叫放在背景任務。
-- **狀態轉換是原子操作**：`UPDATE … WHERE status='pending'`，重複點擊不會重複寫入。
-- **Google 寫入是冪等的**：活動 ID 固定為 `fm` + 草稿編號，私有屬性 `flowmind_draft_id` 記錄草稿。重試遇到 409 時讀回活動，草稿編號相符且未刪除才回報成功，否則丟出 `CalendarConflict`。已確認但沒存到連結的草稿（服務中途停止），擁有者再按一次即可補完。
+- **狀態轉換是原子操作**：`UPDATE … WHERE status=…` 條件式更新，搭配下方的寫入租約，降低重複點擊造成重複寫入的機會。
+- **Google 寫入盡量冪等**：活動 ID 固定為 `fm` + 草稿編號，私有屬性 `flowmind_draft_id` 記錄草稿。確認時以 `claim_insert` 取得 5 分鐘租約（狀態 `inserting`），租約有效期間只有持有者呼叫 Google。失敗時 `release_insert` 只在租約仍屬於自己時改回 `pending`，否則回覆目前狀態。成功時 `finish_insert` 記錄活動已存在：待確認或寫入中改為 `confirmed`，已確認保留第一個連結，已忽略維持忽略並提醒使用者活動已建立。服務中途停止時，租約過期後擁有者可再按一次。重試遇到 409 時讀回活動，草稿編號相符且未刪除才回報成功，否則丟出 `CalendarConflict`。`write_version` 為 0 的舊草稿不自動寫入。錯誤紀錄只寫例外類型與 HTTP 狀態碼。Google 不保證永遠偵測 ID 重複或保留已刪除活動，因此這是降低風險，不是絕對保證。
 - **可替換元件**：extractor、LINE、Calendar 都以介面注入，測試用假物件，不需真實帳號。

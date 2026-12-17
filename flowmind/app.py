@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+import uuid
 from datetime import datetime
 from typing import Callable, Protocol
 from urllib.parse import parse_qs
@@ -15,7 +17,7 @@ from .calendar_client import CalendarConflict
 from .extractor import ExtractResult
 from .line_api import verify_signature
 from .models import TAIPEI, EventDraft
-from .store import CONFIRMED, IGNORED, PENDING, DraftStore
+from .store import CONFIRMED, IGNORED, INSERTING, PENDING, WRITE_VERSION, DraftStore
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +25,13 @@ MSG_NO_EVENT = "沒有在這則訊息裡找到行程。可以再轉傳一次，�
 MSG_ERROR = "暫時無法辨識，請稍後再試一次。"
 MSG_TEXT_ONLY = "目前只支援文字訊息，請轉傳文字內容。"
 MSG_CALENDAR_UNKNOWN = ("寫入 Google 日曆失敗或沒有回應，無法確定是否已經寫入。"
-                        "請先到日曆查看；再按一次「加入日曆」不會重複新增。")
+                        "請先到日曆查看；沒有這筆行程時，再按一次「加入日曆」。")
+MSG_ADDED_AFTER_IGNORE = ("先前按下的「加入日曆」已在 Google 日曆建立這筆行程，但你之後選了忽略。"
+                          "請到日曆查看，不需要的話直接刪除。")
+MSG_IN_PROGRESS = ("這筆行程正在加入日曆，請稍候。"
+                   "若幾分鐘後仍沒有結果，請先查看日曆再按一次「加入日曆」。")
+MSG_LEGACY_DRAFT = ("這張卡片是更新前建立的，為避免重複新增，不會自動加入日曆。"
+                    "請先查看 Google 日曆，需要的話重新轉傳訊息。")
 MSG_CALENDAR_CONFLICT = ("Google 日曆裡這筆行程已被刪除或無法核對，所以沒有再次新增。"
                          "請到日曆確認，需要的話重新轉傳訊息。")
 
@@ -55,54 +63,62 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title="FlowMind")
 
-    def reply(token: str | None, *messages: dict) -> None:
+    def reply(token: str | None, *messages: dict) -> bool:
         if not token:
-            return
+            return False
         try:
             line.reply(token, list(messages))
-        except Exception:  # a failed reply must not crash the worker
-            log.exception("LINE reply failed")
+            return True
+        except Exception as e:  # a failed reply must not crash the worker
+            log.error("LINE reply failed: %s", _safe_error(e))
+            return False
 
-    def handle_text(user_id: str, token: str, text: str) -> None:
+    def handle_text(user_id: str, token: str, text: str, line_timestamp_ms: int | None) -> None:
+        started = time.perf_counter()
         try:
             result = extractor.extract(text, clock())
-        except Exception:
-            log.exception("extraction failed")
-            reply(token, cards.text(MSG_ERROR))
-            return
-        if result.failed:
-            reply(token, cards.text(MSG_ERROR))
-            return
-        if result.draft is None:
-            reply(token, cards.text(MSG_NO_EVENT))
-            return
-        draft_id = store.create(user_id, result.draft)
-        reply(token, cards.confirm_card(draft_id, result.draft, today=clock().date()))
+        except Exception as e:
+            log.error("extraction failed: %s", _safe_error(e))
+            result = None
+        extract_ms = round((time.perf_counter() - started) * 1000)
+        if result is None:
+            outcome, message = "error", cards.text(MSG_ERROR)
+        elif result.failed:
+            outcome, message = "failed", cards.text(MSG_ERROR)
+        elif result.draft is None:
+            outcome, message = "no_event", cards.text(MSG_NO_EVENT)
+        else:
+            draft_id = store.create(user_id, result.draft)
+            outcome = "card"
+            message = cards.confirm_card(draft_id, result.draft, today=clock().date())
+        reply_ok = reply(token, message)
+        # FM-06 timing: durations and outcome only, never message text, user id or tokens.
+        since_line = (round(clock().timestamp() * 1000) - line_timestamp_ms
+                      if isinstance(line_timestamp_ms, int) else None)
+        log.info("timing kind=text outcome=%s extract_ms=%d reply_ok=%s line_to_reply_ms=%s",
+                 outcome, extract_ms, reply_ok, since_line)
 
     def handle_confirm(user_id: str, token: str, draft_id: str) -> None:
-        if not store.transition(draft_id, user_id, PENDING, CONFIRMED):
-            stored = store.get(draft_id)
-            # Confirmed but no link saved: an earlier attempt stopped part-way. The insert is
-            # idempotent (fixed event id), so finishing it cannot create a second event.
-            unfinished = (stored is not None and stored.user_id == user_id
-                          and stored.status == CONFIRMED and not stored.calendar_link)
-            if not unfinished:
-                reply(token, cards.text(_not_pending_message(store, draft_id, user_id)))
-                return
+        # Only the attempt holding the lease writes, so concurrent clicks never race in Google
+        # and a failing attempt cannot undo another attempt's success.
+        attempt_id = uuid.uuid4().hex
+        if not store.claim_insert(draft_id, user_id, attempt_id):
+            reply(token, cards.text(_not_pending_message(store, draft_id, user_id)))
+            return
         stored = store.get(draft_id)
         try:
             link = calendar.insert(stored.draft, draft_id)
-        except CalendarConflict:
-            log.exception("calendar event id taken by an event we cannot verify")
-            store.transition(draft_id, user_id, CONFIRMED, PENDING)
-            reply(token, cards.text(MSG_CALENDAR_CONFLICT))
+        except Exception as e:
+            conflict = isinstance(e, CalendarConflict)
+            log.error("calendar insert failed: %s", _safe_error(e))
+            if store.release_insert(draft_id, attempt_id) or store.get(draft_id).status == PENDING:
+                reply(token, cards.text(MSG_CALENDAR_CONFLICT if conflict else MSG_CALENDAR_UNKNOWN))
+            else:  # another attempt took over or finished: report the current state instead
+                reply(token, cards.text(_not_pending_message(store, draft_id, user_id)))
             return
-        except Exception:
-            log.exception("calendar insert failed")
-            store.transition(draft_id, user_id, CONFIRMED, PENDING)  # allow retry
-            reply(token, cards.text(MSG_CALENDAR_UNKNOWN))
+        if store.finish_insert(draft_id, link) == IGNORED:
+            reply(token, cards.text(MSG_ADDED_AFTER_IGNORE + (f"\n{link}" if link else "")))
             return
-        store.set_link(draft_id, link)
         msg = f"✅ 已加入日曆：{stored.draft.title}\n🕐 {stored.draft.when_text(clock().date())}"
         reply(token, cards.text(msg + (f"\n{link}" if link else "")))
 
@@ -128,7 +144,7 @@ def create_app(
         if etype == "message":
             message = event.get("message") or {}
             if message.get("type") == "text":
-                handle_text(user_id, token, message.get("text", ""))
+                handle_text(user_id, token, message.get("text", ""), event.get("timestamp"))
             else:
                 reply(token, cards.text(MSG_TEXT_ONLY))
         elif etype == "postback":
@@ -160,10 +176,22 @@ def create_app(
     return app
 
 
+def _safe_error(e: Exception) -> str:
+    """Error type and HTTP status only: exception text may echo messages, ids or tokens."""
+    status = getattr(getattr(e, "resp", None), "status", None) or getattr(
+        getattr(e, "response", None), "status_code", None)
+    return type(e).__name__ + (f" status={status}" if status else "")
+
+
 def _not_pending_message(store: DraftStore, draft_id: str, user_id: str) -> str:
     stored = store.get(draft_id)
     if stored is None or stored.user_id != user_id:
         return "找不到這筆行程，請重新轉傳訊息。"
+    if stored.write_version < WRITE_VERSION and stored.status != IGNORED and not (
+            stored.status == CONFIRMED and stored.calendar_link):
+        return MSG_LEGACY_DRAFT
+    if stored.status == INSERTING:
+        return MSG_IN_PROGRESS
     if stored.status == CONFIRMED:
         return "這筆行程已經加入日曆了。"
     if stored.status == IGNORED:
