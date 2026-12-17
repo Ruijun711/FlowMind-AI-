@@ -11,6 +11,7 @@ from urllib.parse import parse_qs
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 
 from . import cards
+from .calendar_client import CalendarConflict
 from .extractor import ExtractResult
 from .line_api import verify_signature
 from .models import TAIPEI, EventDraft
@@ -21,6 +22,10 @@ log = logging.getLogger(__name__)
 MSG_NO_EVENT = "沒有在這則訊息裡找到行程。可以再轉傳一次，或補上日期和時間。"
 MSG_ERROR = "暫時無法辨識，請稍後再試一次。"
 MSG_TEXT_ONLY = "目前只支援文字訊息，請轉傳文字內容。"
+MSG_CALENDAR_UNKNOWN = ("寫入 Google 日曆失敗或沒有回應，無法確定是否已經寫入。"
+                        "請先到日曆查看；再按一次「加入日曆」不會重複新增。")
+MSG_CALENDAR_CONFLICT = ("Google 日曆裡這筆行程已被刪除或無法核對，所以沒有再次新增。"
+                         "請到日曆確認，需要的話重新轉傳訊息。")
 
 
 class Extractor(Protocol):
@@ -32,7 +37,10 @@ class Replier(Protocol):
 
 
 class Calendar(Protocol):
-    def insert(self, draft: EventDraft) -> str: ...
+    def insert(self, draft: EventDraft, draft_id: str) -> str:
+        """Idempotent per draft_id. Raises CalendarConflict if the id is taken by a
+        deleted or foreign event; any other exception means the outcome is unknown."""
+        ...
 
 
 def create_app(
@@ -69,22 +77,33 @@ def create_app(
             reply(token, cards.text(MSG_NO_EVENT))
             return
         draft_id = store.create(user_id, result.draft)
-        reply(token, cards.confirm_card(draft_id, result.draft))
+        reply(token, cards.confirm_card(draft_id, result.draft, today=clock().date()))
 
     def handle_confirm(user_id: str, token: str, draft_id: str) -> None:
         if not store.transition(draft_id, user_id, PENDING, CONFIRMED):
-            reply(token, cards.text(_not_pending_message(store, draft_id, user_id)))
-            return
+            stored = store.get(draft_id)
+            # Confirmed but no link saved: an earlier attempt stopped part-way. The insert is
+            # idempotent (fixed event id), so finishing it cannot create a second event.
+            unfinished = (stored is not None and stored.user_id == user_id
+                          and stored.status == CONFIRMED and not stored.calendar_link)
+            if not unfinished:
+                reply(token, cards.text(_not_pending_message(store, draft_id, user_id)))
+                return
         stored = store.get(draft_id)
         try:
-            link = calendar.insert(stored.draft)
+            link = calendar.insert(stored.draft, draft_id)
+        except CalendarConflict:
+            log.exception("calendar event id taken by an event we cannot verify")
+            store.transition(draft_id, user_id, CONFIRMED, PENDING)
+            reply(token, cards.text(MSG_CALENDAR_CONFLICT))
+            return
         except Exception:
             log.exception("calendar insert failed")
             store.transition(draft_id, user_id, CONFIRMED, PENDING)  # allow retry
-            reply(token, cards.text("寫入 Google 日曆失敗，請稍後再按一次「加入日曆」。"))
+            reply(token, cards.text(MSG_CALENDAR_UNKNOWN))
             return
         store.set_link(draft_id, link)
-        msg = f"✅ 已加入日曆：{stored.draft.title}\n🕐 {stored.draft.when_text()}"
+        msg = f"✅ 已加入日曆：{stored.draft.title}\n🕐 {stored.draft.when_text(clock().date())}"
         reply(token, cards.text(msg + (f"\n{link}" if link else "")))
 
     def handle_ignore(user_id: str, token: str, draft_id: str) -> None:

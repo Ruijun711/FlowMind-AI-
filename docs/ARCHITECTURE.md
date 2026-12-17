@@ -43,4 +43,5 @@ sequenceDiagram
 - **AI 只產生草稿**：一定經過使用者按鈕確認才寫入日曆。
 - **先回 200 再處理**：LINE webhook 要求快速回應，Claude 呼叫放在背景任務。
 - **狀態轉換是原子操作**：`UPDATE … WHERE status='pending'`，重複點擊不會重複寫入。
+- **Google 寫入是冪等的**：活動 ID 固定為 `fm` + 草稿編號，私有屬性 `flowmind_draft_id` 記錄草稿。重試遇到 409 時讀回活動，草稿編號相符且未刪除才回報成功，否則丟出 `CalendarConflict`。已確認但沒存到連結的草稿（服務中途停止），擁有者再按一次即可補完。
 - **可替換元件**：extractor、LINE、Calendar 都以介面注入，測試用假物件，不需真實帳號。

@@ -1,4 +1,6 @@
 from datetime import datetime
+
+import pytest
 from types import SimpleNamespace
 
 from flowmind import cards
@@ -119,3 +121,63 @@ def test_store_rejects_other_user(tmp_path):
     store = DraftStore(str(tmp_path / "t.db"))
     draft_id = store.create("U1", EventDraft.from_output(out(), "x"))
     assert not store.transition(draft_id, "U2", PENDING, CONFIRMED)
+
+
+# ---- FM-03: card content (F03) -------------------------------------------
+TODAY = NOW.date()
+
+
+def card_texts(d, today=TODAY):
+    card = cards.confirm_card("abc", d, today=today)
+    return [c["text"] for c in card["contents"]["body"]["contents"]], card["altText"]
+
+
+def test_all_day_next_year_shows_year_on_card():
+    d = EventDraft.from_output(out(start="2027-01-08", all_day=True, location=""), "期末報告 1/8 繳交")
+    texts, alt = card_texts(d)
+    assert "🕐 2027/1/8（五） 全天" in texts and "2027/1/8" in alt
+    assert not any(t.startswith("📍") for t in texts)  # no location line when empty
+
+
+def test_multi_day_all_day_across_new_year():
+    d = EventDraft.from_output(out(start="2026-12-31", end="2027-01-02", all_day=True), "x")
+    assert (d.start, d.end) == ("2026-12-31", "2027-01-03")
+    assert d.when_text(TODAY) == "12/31（四） – 2027/1/2（六） 全天"
+
+
+def test_same_year_dates_have_no_year():
+    d = EventDraft.from_output(out(), "x")
+    assert d.when_text(TODAY) == "12/23（三） 19:00–20:00"
+
+
+def test_explicit_overnight_event_shows_both_days():
+    d = EventDraft.from_output(out(start="2026-12-31T23:00", end="2027-01-01T01:00"), "跨年")
+    assert d.when_text(TODAY) == "12/31（四） 23:00 – 2027/1/1（五） 01:00"
+    assert not d.end_adjusted
+    texts, _ = card_texts(d)
+    assert not any("⚠️" in t for t in texts)
+
+
+@pytest.mark.parametrize("end", ["2026-12-31T01:00", "2026-12-31T23:00"], ids=["earlier", "equal"])
+def test_end_not_after_start_defaults_to_one_hour_and_warns(end):
+    d = EventDraft.from_output(out(start="2026-12-31T23:00", end=end), "x")
+    assert d.end_adjusted and d.end == "2027-01-01T00:00:00+08:00"
+    texts, _ = card_texts(d)
+    assert cards.END_ADJUSTED_NOTE in texts
+
+
+@pytest.mark.parametrize("confidence, note", [
+    ("high", None),
+    ("medium", cards.CONFIDENCE_NOTE["medium"]),
+    ("low", cards.CONFIDENCE_NOTE["low"]),
+])
+def test_confidence_notes(confidence, note):
+    texts, _ = card_texts(EventDraft.from_output(out(confidence=confidence), "x"))
+    warnings = [t for t in texts if t.startswith("⚠️")]
+    assert warnings == ([note] if note else [])
+
+
+def test_drafts_saved_before_end_adjusted_field_still_load(tmp_path):
+    d = EventDraft.from_output(out(), "x").to_dict()
+    del d["end_adjusted"]  # rows written by earlier versions
+    assert EventDraft.from_dict(d).end_adjusted is False

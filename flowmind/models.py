@@ -37,6 +37,7 @@ class EventDraft:
     location: str
     confidence: str
     source_text: str
+    end_adjusted: bool = False  # model's end was not after start; replaced by the default hour
 
     # ---- construction -------------------------------------------------
     @classmethod
@@ -56,12 +57,13 @@ class EventDraft:
                            True, out.location.strip(), out.confidence, source_text)
             start_dt = _parse_datetime(out.start)
             end_dt = _parse_datetime(out.end) if out.end.strip() else start_dt + DEFAULT_DURATION
-            if end_dt <= start_dt:
+            end_adjusted = end_dt <= start_dt
+            if end_adjusted:
                 end_dt = start_dt + DEFAULT_DURATION
         except ValueError:
             return None
         return cls(title, start_dt.isoformat(), end_dt.isoformat(), False,
-                   out.location.strip(), out.confidence, source_text)
+                   out.location.strip(), out.confidence, source_text, end_adjusted)
 
     # ---- serialisation ------------------------------------------------
     def to_dict(self) -> dict:
@@ -87,23 +89,25 @@ class EventDraft:
         return body
 
     # ---- display ------------------------------------------------------
-    def when_text(self) -> str:
+    def when_text(self, today: date | None = None) -> str:
+        """Display text. Dates outside today's year show the year (e.g. 2027/1/8)."""
         if self.all_day:
             s = date.fromisoformat(self.start)
             last = date.fromisoformat(self.end) - timedelta(days=1)
-            text = _fmt_day(s)
+            text = _fmt_day(s, today)
             if last != s:
-                text += f" – {_fmt_day(last)}"
+                text += f" – {_fmt_day(last, today)}"
             return text + " 全天"
         s = datetime.fromisoformat(self.start)
         e = datetime.fromisoformat(self.end)
         if s.date() == e.date():
-            return f"{_fmt_day(s.date())} {s:%H:%M}–{e:%H:%M}"
-        return f"{_fmt_day(s.date())} {s:%H:%M} – {_fmt_day(e.date())} {e:%H:%M}"
+            return f"{_fmt_day(s.date(), today)} {s:%H:%M}–{e:%H:%M}"
+        return f"{_fmt_day(s.date(), today)} {s:%H:%M} – {_fmt_day(e.date(), today)} {e:%H:%M}"
 
 
-def _fmt_day(d: date) -> str:
-    return f"{d.month}/{d.day}（{WEEKDAYS_ZH[d.weekday()]}）"
+def _fmt_day(d: date, today: date | None = None) -> str:
+    year = f"{d.year}/" if today is not None and d.year != today.year else ""
+    return f"{year}{d.month}/{d.day}（{WEEKDAYS_ZH[d.weekday()]}）"
 
 
 def _parse_date(value: str) -> date:
