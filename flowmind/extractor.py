@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 import anthropic
 
+from .config import normalize_anthropic_api_key
 from .models import TAIPEI, WEEKDAYS_ZH, EventDraft, ExtractionOutput
 
 log = logging.getLogger(__name__)
@@ -60,7 +61,10 @@ def build_user_prompt(text: str, now: datetime, days: int = 28) -> str:
 class ClaudeExtractor:
     def __init__(self, client: anthropic.Anthropic | None = None,
                  model: str = "claude-opus-5-5", effort: str = "medium", fallbacks: bool = True) -> None:
-        self.client = client or anthropic.Anthropic()
+        if client is None:
+            normalize_anthropic_api_key()  # the eval builds this without load_settings()
+            client = anthropic.Anthropic()
+        self.client = client
         self.model = model
         self.effort = effort
         self.fallbacks = fallbacks

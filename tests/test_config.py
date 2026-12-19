@@ -65,10 +65,67 @@ def test_missing_setting_message_never_contains_other_values(env):
     assert "t0ken" not in str(info.value)
 
 
-def test_blank_api_key_is_removed_so_sdk_can_use_other_credentials(env):
-    env.setenv("ANTHROPIC_API_KEY", "  ")
+@pytest.mark.parametrize("raw", ["", "  ", "\t", " \n "])
+def test_blank_api_key_is_removed_so_sdk_can_use_other_credentials(env, raw):
+    env.setenv("ANTHROPIC_API_KEY", raw)
     config.load_settings()
     assert "ANTHROPIC_API_KEY" not in config.os.environ
+
+
+def test_missing_token_message_never_contains_secret(env):
+    env.setenv("LINE_CHANNEL_ACCESS_TOKEN", " ")
+    with pytest.raises(config.MissingSetting) as info:
+        config.load_settings()
+    assert "s3cret" not in str(info.value)
+
+
+def test_custom_paths_are_trimmed(env):
+    env.setenv("FLOWMIND_DB_PATH", " data/fm.db ")
+    env.setenv("GOOGLE_TOKEN_PATH", "\tsecrets/token.json ")
+    s = config.load_settings()
+    assert (s.db_path, s.google_token_path) == ("data/fm.db", "secrets/token.json")
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "\t"])
+def test_extractor_drops_blank_key_before_building_real_client(env, raw):
+    # The eval builds ClaudeExtractor() without load_settings(); check the env at the
+    # moment the SDK client is constructed. No request is sent.
+    from flowmind import extractor
+    env.setenv("ANTHROPIC_API_KEY", raw)
+    seen = {}
+    env.setattr(extractor.anthropic, "Anthropic",
+                lambda: seen.setdefault("key", config.os.environ.get("ANTHROPIC_API_KEY", "<unset>")))
+    extractor.ClaudeExtractor(model="claude-haiku-5-5")
+    assert seen == {"key": "<unset>"}
+
+
+def test_extractor_keeps_filled_key(env):
+    from flowmind import extractor
+    env.setenv("ANTHROPIC_API_KEY", "sk-test")
+    seen = {}
+    env.setattr(extractor.anthropic, "Anthropic",
+                lambda: seen.setdefault("key", config.os.environ.get("ANTHROPIC_API_KEY")))
+    extractor.ClaudeExtractor()
+    assert seen == {"key": "sk-test"}
+
+
+def test_dotenv_file_does_not_override_existing_environment(monkeypatch, tmp_path):
+    # Real load_dotenv on a temp .env: values already in the environment win, and a
+    # blank file value still falls back to the default.
+    for key in KEYS:  # setenv first so monkeypatch undoes what load_dotenv writes
+        monkeypatch.setenv(key, "x")
+        monkeypatch.delenv(key)
+    (tmp_path / ".env").write_text(
+        "LINE_CHANNEL_SECRET=from-file\nLINE_CHANNEL_ACCESS_TOKEN=tok\nCLAUDE_MODEL=\n"
+        "CLAUDE_EFFORT=high\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_EFFORT", "low")
+    real = config.load_dotenv
+    monkeypatch.setattr(config, "load_dotenv", lambda: real(tmp_path / ".env"))
+    s = config.load_settings()
+    assert s.line_channel_secret == "from-file"
+    assert s.claude_effort == "low"
+    assert s.claude_model == "claude-opus-5-5"
 
 
 def test_filled_api_key_is_kept(env):

@@ -56,7 +56,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | `GOOGLE_TOKEN_PATH`、`GOOGLE_CALENDAR_ID` | 預設讀取 `token.json`，寫入授權帳號的 `primary` 日曆。建議先指定私人測試日曆的 ID。 |
 | `FLOWMIND_DB_PATH` | SQLite 草稿資料庫，預設為 `flowmind.db`。 |
 
-留空或只有空白的設定項目一律視為未填，改用預設值。`LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN` 沒有預設值，留空時服務拒絕啟動，錯誤訊息只寫出缺少的項目名稱。`ANTHROPIC_API_KEY` 留空時視同沒有設定，改用其他已登入的憑證。
+留空或只有空白的設定項目一律視為未填，改用預設值。`LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN` 沒有預設值，留空時服務拒絕啟動，錯誤訊息只寫出缺少的項目名稱。`ANTHROPIC_API_KEY` 留空或只有空白時視同沒有設定，改為嘗試其他可用的憑證。已經存在的系統環境變數優先於 `.env`，服務與評估腳本都照這個順序；評估指令中的 `--no-override` 就是為此。
 
 ### 2. 授權 Google 日曆
 
@@ -84,7 +84,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 以下指令會把 [20 則人工編寫的訊息](eval/samples.jsonl) 送到 Claude API，**可能產生費用**。只需設定 Claude 金鑰，無須啟動伺服器。透過 `dotenv` 載入本機設定。
 
 ```powershell
-.\.venv\Scripts\python.exe -m dotenv -f .env run -- .\.venv\Scripts\python.exe eval\run_eval.py
+.\.venv\Scripts\python.exe -m dotenv -f .env run --no-override -- .\.venv\Scripts\python.exe eval\run_eval.py
 ```
 
 若要保存這次付費執行的結果，在指令最後加上 `--out eval\results\<日期>.json`。單題呼叫失敗會算答錯並繼續跑完。第 5 題的星期與日期互相矛盾，結果會另外列出。完整的實測與試用流程見 [實測與試用手冊](docs/ACCEPTANCE.md)。

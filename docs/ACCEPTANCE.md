@@ -10,7 +10,7 @@
 
 ```powershell
 New-Item -ItemType Directory -Force eval\results | Out-Null
-.\.venv\Scripts\python.exe -m dotenv -f .env run -- .\.venv\Scripts\python.exe eval\run_eval.py --out eval\results\fixed-2026-12-17.json
+.\.venv\Scripts\python.exe -m dotenv -f .env run --no-override -- .\.venv\Scripts\python.exe eval\run_eval.py --out eval\results\fixed-2026-12-17.json
 ```
 
 - **通過**：至少 18/20。腳本結束碼 0 表示通過。

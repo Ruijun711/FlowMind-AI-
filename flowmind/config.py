@@ -37,12 +37,20 @@ def _required(name: str) -> str:
     return value
 
 
-def load_settings() -> Settings:
-    load_dotenv()
-    # A blank ANTHROPIC_API_KEY= line would make the SDK send an empty key instead of
-    # falling back to other credentials (such as `ant auth login`), so drop it.
+def normalize_anthropic_api_key() -> None:
+    """Drop an ANTHROPIC_API_KEY that is empty or only whitespace.
+
+    The SDK ignores an empty key but treats "   " as a real one, which would stop it
+    from trying other credentials (such as `ant auth login`). Every entry point that
+    builds a real Anthropic client calls this first, so it does not depend on the SDK.
+    """
     if not os.getenv("ANTHROPIC_API_KEY", "").strip():
         os.environ.pop("ANTHROPIC_API_KEY", None)
+
+
+def load_settings() -> Settings:
+    load_dotenv()
+    normalize_anthropic_api_key()
     allowed = os.getenv("ALLOWED_LINE_USER_IDS", "")
     return Settings(
         line_channel_secret=_required("LINE_CHANNEL_SECRET"),
