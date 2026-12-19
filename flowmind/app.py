@@ -181,10 +181,12 @@ def _safe_error(e: Exception) -> str:
     """Error type and HTTP status only: exception text may echo messages, ids or tokens."""
     status = getattr(getattr(e, "resp", None), "status", None) or getattr(
         getattr(e, "response", None), "status_code", None)
-    try:
-        code = int(status) if status is not None and not isinstance(status, bool) else None
-    except (TypeError, ValueError):
-        code = None
+    if isinstance(status, int) and not isinstance(status, bool):
+        code = status
+    elif isinstance(status, str) and len(status) == 3 and status.isascii() and status.isdigit():
+        code = int(status)
+    else:
+        code = None  # floats, other objects: never formatted into the log
     return type(e).__name__ + (f" status={code}" if code is not None and 100 <= code <= 599 else "")
 
 

@@ -636,8 +636,9 @@ def test_late_success_on_pending_draft_confirms_and_stops_writing(env):
 
 
 @pytest.mark.parametrize("status,shown", [
-    (503, "status=503"), ("409", "status=409"), (True, ""), (9999, ""),
-    ("U_owner reply-token-SECRET", ""), (SimpleNamespace(), ""),
+    (503, "status=503"), ("409", "status=409"), (100, "status=100"), (599, "status=599"),
+    (99, ""), (600, ""), (True, ""), (9999, ""), (503.9, ""), (float("inf"), ""), (float("nan"), ""),
+    ("5_03", ""), (" 503", ""), ("５０３", ""), ("U_owner reply-token-SECRET", ""), (SimpleNamespace(), ""),
 ])
 def test_safe_error_only_prints_valid_http_codes(status, shown):
     """R3-M2: an arbitrary object's repr must not leak into the log line."""
@@ -645,3 +646,15 @@ def test_safe_error_only_prints_valid_http_codes(status, shown):
     err.response = SimpleNamespace(status_code=status)
     text = _safe_error(err)
     assert text == "RuntimeError" + (f" {shown}" if shown else "")
+
+
+
+def test_late_success_without_link_then_reclick_does_not_write_again(env):
+    client, ext, line, cal, store = env
+    draft_id = new_draft(client, ext, line)
+    cal.link = ""
+    post(client, postback("confirm", draft_id))
+    stored = store.get(draft_id)
+    assert stored.status == "confirmed" and stored.calendar_written and stored.calendar_link == ""
+    post(client, postback("confirm", draft_id, token="r9"))
+    assert "已經加入日曆了" in line.replies[-1][1][0]["text"] and cal.calls == 1

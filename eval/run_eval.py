@@ -9,7 +9,8 @@ Samples with a "note" field (e.g. #5, whose weekday contradicts its date) are sc
 and also listed separately, so a pass there is not read as handling the contradiction.
 --out writes per-sample results (no API keys); use it to keep a record of a paid run.
 It refuses to overwrite an existing file unless --force is given, never accepts the samples file,
-and replaces the target only after the full result is written.
+and replaces the target only after the full result is written. If the result cannot be put in
+place, it stays in a temp file next to the target and its path is printed.
 """
 
 from __future__ import annotations
@@ -59,6 +60,8 @@ def prepare_out(out: str, samples_path: Path, force: bool) -> Path:
         raise SystemExit(f"--out 是資料夾：{out_path}")
     if out_path.exists() and not force:
         raise SystemExit(f"{out_path} 已存在。換一個檔名，或加上 --force 覆寫。")
+    if out_path.exists() and not os.access(out_path, os.W_OK):
+        raise SystemExit(f"{out_path} 是唯讀檔案，無法覆寫。")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fd, probe = tempfile.mkstemp(dir=out_path.parent, prefix=".probe-", suffix=".tmp")
     os.close(fd)
@@ -66,16 +69,31 @@ def prepare_out(out: str, samples_path: Path, force: bool) -> Path:
     return out_path
 
 
-def write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, text: str, *, force: bool) -> None:
+    """Write to a temp file, then move it into place. Without force the move fails if the target
+    appeared meanwhile (another run), so an earlier result is never replaced. A failed move keeps
+    the finished result in the temp file instead of deleting it."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
-        os.replace(tmp, path)
     except BaseException:
-        if os.path.exists(tmp):
-            os.remove(tmp)
+        os.remove(tmp)  # nothing complete to keep
         raise
+    try:
+        _commit(tmp, path, force)
+    except OSError as e:
+        raise SystemExit(f"無法寫入 {path}（{type(e).__name__}）。完整結果保留在：{tmp}") from e
+
+
+def _commit(tmp: str, path: Path, force: bool) -> None:
+    if force:
+        os.replace(tmp, path)
+    elif os.name == "nt":
+        os.rename(tmp, path)  # Windows: fails with FileExistsError if path exists
+    else:
+        os.link(tmp, path)  # POSIX: fails if path exists, unlike rename
+        os.remove(tmp)
 
 
 def main() -> None:
@@ -120,7 +138,7 @@ def main() -> None:
     times = [r["ms"] for r in rows]
     print(f"辨識耗時：中位數 {statistics.median(times)} ms，最長 {max(times)} ms")
     if out_path:
-        write_atomic(out_path, json.dumps({
+        write_atomic(out_path, force=args.force, text=json.dumps({
             "reference_now": REFERENCE_NOW.isoformat(), "model": extractor.model,
             "effort": extractor.effort, "correct": correct, "total": len(samples),
             "passed": passed, "samples": rows}, ensure_ascii=False, indent=2))

@@ -269,3 +269,26 @@ def test_lease_expiry_boundary_at_microseconds(tmp_path):
     assert not store.claim_insert(draft_id, "U", "B", now=same_moment_taipei)
     assert store.claim_insert(draft_id, "U", "B",
                               now=(start + INSERT_LEASE + timedelta(microseconds=1)).astimezone(TAIPEI))
+
+
+
+def test_upgrade_from_previous_version_adds_calendar_written_and_keeps_state(tmp_path):
+    """Database from 7b35e71 (has write_version, no calendar_written)."""
+    import json, sqlite3
+    path = str(tmp_path / "v1.db")
+    conn = sqlite3.connect(path)
+    conn.execute("""CREATE TABLE drafts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, payload TEXT NOT NULL,
+                    status TEXT NOT NULL, calendar_link TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+                    attempt_id TEXT NOT NULL DEFAULT '', attempt_started TEXT NOT NULL DEFAULT '',
+                    write_version INTEGER NOT NULL DEFAULT 0)""")
+    payload = json.dumps(EventDraft.from_output(out(), "x").to_dict())
+    for row_id, status, link in (("c", "confirmed", "https://l"), ("i", "ignored", ""), ("p", "pending", "")):
+        conn.execute("INSERT INTO drafts (id, user_id, payload, status, calendar_link, created_at, write_version)"
+                     " VALUES (?, 'U1', ?, ?, ?, '2026-12-17', 1)", (row_id, payload, status, link))
+    conn.commit(); conn.close()
+    store = DraftStore(path)
+    for row_id, status in (("c", "confirmed"), ("i", "ignored"), ("p", "pending")):
+        got = store.get(row_id)
+        assert got.status == status and got.write_version == 1 and got.calendar_written is False
+    assert store.claim_insert("p", "U1", "a") and store.finish_insert("p", "") == "confirmed"
+    assert store.get("p").calendar_written

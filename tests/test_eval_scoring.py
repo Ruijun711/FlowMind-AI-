@@ -176,3 +176,52 @@ def test_interrupted_run_keeps_existing_result(monkeypatch, capsys, tmp_path):
     with pytest.raises(KeyboardInterrupt):
         run_eval.main()
     assert target.read_text(encoding="utf-8") == "old"
+
+
+
+# ---- Codex round 4: committing the result file --------------------------------
+def test_result_created_by_another_run_meanwhile_is_not_replaced(monkeypatch, capsys, tmp_path):
+    """R4-M1: two runs pass the pre-check for the same new name; the later one must not
+    overwrite the earlier paid result."""
+    target = tmp_path / "result.json"
+    real_prepare = run_eval.prepare_out
+
+    def prepare_then_other_run_finishes(*a, **k):
+        path = real_prepare(*a, **k)
+        target.write_text("first run", encoding="utf-8")
+        return path
+
+    monkeypatch.setattr(run_eval, "prepare_out", prepare_then_other_run_finishes)
+    code, out = run_main(monkeypatch, capsys, {}, extra_args=["--out", str(target)])
+    assert target.read_text(encoding="utf-8") == "first run"
+    kept = [f for f in tmp_path.iterdir() if f.name != "result.json"]
+    assert len(kept) == 1 and json.loads(kept[0].read_text(encoding="utf-8"))["correct"] == 20
+    assert str(kept[0]) in str(code)  # the message names where the result was kept
+
+
+def test_failed_replace_keeps_new_result_and_old_file(monkeypatch, capsys, tmp_path):
+    """R4-M2: os.replace fails after the paid run (locked file): keep both results."""
+    target = tmp_path / "result.json"
+    target.write_text("old", encoding="utf-8")
+
+    def locked(src, dst):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(run_eval.os, "replace", locked)
+    code, _ = run_main(monkeypatch, capsys, {}, extra_args=["--out", str(target), "--force"])
+    assert target.read_text(encoding="utf-8") == "old"
+    kept = [f for f in tmp_path.iterdir() if f.name != "result.json"]
+    assert len(kept) == 1 and str(kept[0]) in str(code)
+    assert json.loads(kept[0].read_text(encoding="utf-8"))["total"] == 20
+
+
+def test_read_only_target_with_force_fails_before_any_paid_call(monkeypatch, tmp_path):
+    import os, stat
+    target = tmp_path / "result.json"
+    target.write_text("old", encoding="utf-8")
+    os.chmod(target, stat.S_IREAD)
+    try:
+        calls, err = no_paid_calls(monkeypatch, [str(SAMPLES), "--out", str(target), "--force"])
+        assert calls == [] and "唯讀" in str(err)
+    finally:
+        os.chmod(target, stat.S_IREAD | stat.S_IWRITE)
