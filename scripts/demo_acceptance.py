@@ -163,7 +163,8 @@ class Demo:
         self._show()
         if (self.status, len(self.replied)) != (status, replies) or any(len(m) != 1 for m in self.replied):
             self.check(False, f"預期 HTTP {status}、回覆 {replies} 次且每次一則訊息，"
-                              f"實際 HTTP {self.status}、回覆 {len(self.replied)} 次")
+                              f"實際 HTTP {self.status}、回覆 {len(self.replied)} 次，"
+                              f"每次訊息數 {[len(m) for m in self.replied]}")
         return self.replied[0] if len(self.replied) == 1 else None
 
     def say(self, user, text, source_type="user", secret=SECRET, status=200, replies=1):
@@ -257,7 +258,10 @@ def draft_id_of(reply) -> str:
 def card_buttons_ok(reply) -> bool:
     """Exactly two buttons; what each one shows matches what it sends."""
     draft = draft_id_of(reply)
-    actions = [b["action"] for b in reply[0]["contents"]["footer"]["contents"]]
+    buttons = reply[0]["contents"]["footer"]["contents"]
+    if len(buttons) != 2 or any(b.get("type") != "button" for b in buttons):
+        return False
+    actions = [b["action"] for b in buttons]
     expected = [
         {"type": "postback", "label": "✅ 加入日曆", "displayText": "加入日曆", "data": f"action=confirm&id={draft}"},
         {"type": "postback", "label": "❌ 忽略", "displayText": "忽略", "data": f"action=ignore&id={draft}"},
@@ -341,7 +345,7 @@ def main() -> int:
         g.mode = "lose_response"
         r1 = d.press(A, card, "加入日曆")
         g.mode = "ok"
-        first_ok = text_of(r1) == MSG_CALENDAR_UNKNOWN and d.state(draft, "pending", 1)
+        first_ok = text_of(r1) == MSG_CALENDAR_UNKNOWN and d.state(draft, "pending", 1, written=False)
         g.store[(TARGET_CALENDAR, event_id_for(draft))]["status"] = "cancelled"  # deleted in Google
         r = d.press(A, card, "加入日曆")
         d.check(first_ok and d.one_reply() and text_of(r) == MSG_CALENDAR_CONFLICT
@@ -366,7 +370,8 @@ def main() -> int:
         card = d.say(A, "下禮拜三晚上七點公館聚餐")
         draft = draft_id_of(card)
         r1 = d.press(A, card, "加入日曆")
-        first_ok = text_of(r1) == added_text("聚餐", "12/23（三） 19:00–20:00", draft)
+        first_ok = (text_of(r1) == added_text("聚餐", "12/23（三） 19:00–20:00", draft)
+                    and d.state(draft, "confirmed", 1, written=True) and d.inserts_for(draft) == 1)
         r = d.press(A, card, "加入日曆")
         d.check(first_ok and d.one_reply() and text_of(r) == "這筆行程已經加入日曆了。"
                 and d.inserts_for(draft) == 1 and d.state(draft, "confirmed", 1, written=True),
@@ -382,8 +387,8 @@ def main() -> int:
         for label in ("加入日曆", "忽略"):
             r = d.press(B, card, label)
             stored = d.store.get(draft)
-            results.append(d.one_reply() and text_of(r) == NOT_FOUND
-                           and stored.status == "pending" and stored.user_id == A)
+            results.append(d.one_reply() and text_of(r) == NOT_FOUND and stored.user_id == A
+                           and d.state(draft, "pending", 0, written=False))
         d.check(all(results) and d.calls() == before,
                 "乙每次都只收到「找不到這筆行程」，草稿仍屬於甲且待確認，日曆沒被呼叫")
         r = d.press(A, card, "加入日曆")

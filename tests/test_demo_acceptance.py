@@ -23,8 +23,11 @@ def test_acceptance_demo_passes_every_check_offline(monkeypatch, capsys):
     def guard(real, what):
         def checked(*args, **kwargs):
             # Windows' asyncio loop connects a socket pair over loopback; anything else is network.
-            address = args[-1] if what != "getaddrinfo" else args
-            host = address[0] if isinstance(address, tuple) else address
+            if what == "getaddrinfo":
+                host = args[0] if args else kwargs.get("host")
+            else:
+                address = args[-1] if args else kwargs.get("address")
+                host = address[0] if isinstance(address, tuple) else address
             if host not in LOCAL:
                 violations.append(f"{what} {host}")
                 raise AssertionError("the demo must not use the network")
