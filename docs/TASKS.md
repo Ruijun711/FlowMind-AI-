@@ -226,6 +226,8 @@ $tmp = Join-Path $env:TEMP ("flowmind-" + [guid]::NewGuid())
 
 **順帶的程式與設定**　通道開啟後服務是公開的，關閉 FastAPI 預設的 `/docs`、`/redoc`、`/openapi.json`，只留 `/callback` 與 `/healthz`，新增測試（還原設定時測試失敗）。`.gitignore` 加入 Google 原始下載檔名 `client_secret*.json`、常見誤命名與 SQLite 暫存檔。174 項離線測試全數通過，連跑 3 次結果相同。
 
+**Codex 複審 `a304f8c`**　Approve with comments，可以交付。上一輪問題全部解決，並在 PowerShell 5.1 實測手冊指令。三項低嚴重度建議已順手修正：環境變數檢查改為精確比對九個名稱；說明 `Remove-Item Env:` 只對目前視窗有效，啟動服務要沿用同一視窗；公開入口改述為「只有兩個功能入口，API 文件頁已關閉」。
+
 ## v0.1 · 依功能逐張驗收
 
 FM-01 完成後優先處理 FM-04，降低重試時重複新增行程的風險。下表按建議順序排列，任務編號不變。

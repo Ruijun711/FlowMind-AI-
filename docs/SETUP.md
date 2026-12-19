@@ -124,10 +124,10 @@ FlowMind 只在啟動時讀一次設定。
 **電腦上已有的同名環境變數會蓋過 `.env`。** 例如以前設過 `GOOGLE_CALENDAR_ID=primary`，即使 `.env` 填了測試日曆，仍會寫進主要日曆。執行下面的指令檢查，只會列出名稱、不會顯示內容；**沒有任何輸出才是正確的**：
 
 ```powershell
-Get-ChildItem Env: | Where-Object Name -Match '^(LINE_CHANNEL_|GOOGLE_CALENDAR_ID$|GOOGLE_TOKEN_PATH$|ALLOWED_LINE_USER_IDS$|ANTHROPIC_API_KEY$|CLAUDE_MODEL$|CLAUDE_EFFORT$|FLOWMIND_DB_PATH$)' | Select-Object Name
+Get-ChildItem Env: | Where-Object Name -Match '^(LINE_CHANNEL_SECRET|LINE_CHANNEL_ACCESS_TOKEN|GOOGLE_CALENDAR_ID|GOOGLE_TOKEN_PATH|ALLOWED_LINE_USER_IDS|ANTHROPIC_API_KEY|CLAUDE_MODEL|CLAUDE_EFFORT|FLOWMIND_DB_PATH)$' | Select-Object Name
 ```
 
-有列出名稱時，先在這個視窗用 `Remove-Item Env:名稱` 移除；若是系統設定裡的永久變數，到「控制台 → 系統 → 進階系統設定 → 環境變數」刪除後重開 PowerShell。
+有列出名稱時，先在這個視窗用 `Remove-Item Env:名稱` 移除，這只對目前這個視窗有效，所以第 4 步請沿用這個視窗。若每次開新視窗都會出現，代表是系統設定裡的永久變數：確認不是其他程式需要的，再到「控制台 → 系統 → 進階系統設定 → 環境變數」刪除，然後重開 PowerShell。
 
 最後確認 Git 會略過 `.env`，應顯示 `.env`：
 
@@ -137,7 +137,7 @@ git check-ignore .env
 
 ## 4. 啟動 FlowMind
 
-開第一個 PowerShell 視窗，在專案根目錄執行，**這個視窗保持開著**：
+沿用第 3 步做過環境變數檢查的 PowerShell 視窗，在專案根目錄執行，**這個視窗保持開著**（之後稱為第一個視窗）。若改開新視窗，先重做第 3 步的環境變數檢查：
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn flowmind.main:app --host 127.0.0.1 --port 8000
@@ -175,7 +175,7 @@ LINE 只能把訊息送到公開的 HTTPS 網址，所以要用通道把網址�
 
 - **每次重開通道網址都會變**，變了就要回第 6 步更新 Webhook URL。
 - 臨時通道只適合測試，沒有穩定性保證。之後要長期使用再考慮固定網址或雲端主機。
-- 網址公開後，任何人都能連到這台電腦上的 FlowMind。只有兩個入口：`/callback` 沒有正確的 LINE 簽章一律拒絕（HTTP 400），也不會呼叫 Claude；`/healthz` 只回答服務是否在線。其他網址都是 404。
+- 網址公開後，任何人都能連到這台電腦上的 FlowMind。服務只有兩個功能入口：`POST /callback` 沒有正確的 LINE 簽章一律拒絕（HTTP 400），也不會呼叫 Claude；`GET /healthz` 只回答服務是否在線。程式框架預設的 API 文件頁面都已關閉。
 
 ## 6. 設定 Webhook
 
