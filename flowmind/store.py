@@ -21,6 +21,8 @@ _MIGRATIONS = {
     "attempt_id": "TEXT NOT NULL DEFAULT ''",
     "attempt_started": "TEXT NOT NULL DEFAULT ''",
     "write_version": "INTEGER NOT NULL DEFAULT 0",
+    # 1 once Google confirmed the event exists, kept even if the draft stays ignored
+    "calendar_written": "INTEGER NOT NULL DEFAULT 0",
 }
 
 
@@ -36,6 +38,7 @@ class StoredDraft:
     status: str
     calendar_link: str
     write_version: int = WRITE_VERSION
+    calendar_written: bool = False
 
 
 class DraftStore:
@@ -77,14 +80,14 @@ class DraftStore:
     def get(self, draft_id: str) -> StoredDraft | None:
         with closing(self._conn()) as conn:
             row = conn.execute(
-                "SELECT id, user_id, payload, status, calendar_link, write_version"
+                "SELECT id, user_id, payload, status, calendar_link, write_version, calendar_written"
                 " FROM drafts WHERE id = ?",
                 (draft_id,),
             ).fetchone()
         if row is None:
             return None
         return StoredDraft(row[0], row[1], EventDraft.from_dict(json.loads(row[2])), row[3], row[4],
-                           row[5])
+                           row[5], bool(row[6]))
 
     def transition(self, draft_id: str, user_id: str, from_status: str, to_status: str) -> bool:
         """Atomically move a draft between states. False if it was not in from_status."""
@@ -116,13 +119,15 @@ class DraftStore:
 
         Any attempt may finish, even one whose lease expired: the event really exists, so a
         pending or in-progress draft becomes confirmed. A confirmed draft keeps its first link.
-        An ignored draft stays ignored; the caller must tell the user the event was created."""
+        An ignored draft stays ignored but is marked calendar_written, so later clicks on the
+        card still say the event exists even if this reply never reaches the user."""
         with closing(self._conn()) as conn, conn:
             conn.execute(
-                """UPDATE drafts SET status = ?, attempt_id = '',
+                """UPDATE drafts SET calendar_written = 1, attempt_id = '',
+                       status = CASE WHEN status = ? THEN status ELSE ? END,
                        calendar_link = CASE WHEN calendar_link = '' THEN ? ELSE calendar_link END
-                   WHERE id = ? AND status IN (?, ?, ?)""",
-                (CONFIRMED, link, draft_id, PENDING, INSERTING, CONFIRMED),
+                   WHERE id = ? AND status IN (?, ?, ?, ?)""",
+                (IGNORED, CONFIRMED, link, draft_id, PENDING, INSERTING, CONFIRMED, IGNORED),
             )
             return conn.execute("SELECT status FROM drafts WHERE id = ?", (draft_id,)).fetchone()[0]
 

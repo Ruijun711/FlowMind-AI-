@@ -121,12 +121,58 @@ def test_out_into_missing_nested_folder_is_created(monkeypatch, capsys, tmp_path
     assert json.loads(target.read_text(encoding="utf-8"))["correct"] == 20
 
 
-def test_unwritable_out_fails_before_any_paid_call(monkeypatch, tmp_path):
+def no_paid_calls(monkeypatch, args):
     calls = []
     client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(
         parse=lambda **kw: calls.append(kw))))
     monkeypatch.setattr("anthropic.Anthropic", lambda *a, **k: client)
-    monkeypatch.setattr(sys, "argv", ["run_eval.py", str(SAMPLES), "--out", str(tmp_path)])  # a folder
-    with pytest.raises(OSError):
+    monkeypatch.setattr(sys, "argv", ["run_eval.py", *args])
+    with pytest.raises((SystemExit, OSError)) as info:
         run_eval.main()
+    return calls, info.value
+
+
+def test_unwritable_out_fails_before_any_paid_call(monkeypatch, tmp_path):
+    calls, _ = no_paid_calls(monkeypatch, [str(SAMPLES), "--out", str(tmp_path)])  # a folder
     assert calls == []
+
+
+def test_existing_result_is_not_touched_without_force(monkeypatch, tmp_path):
+    """Codex R3-M3: the pre-check used to empty an earlier paid result."""
+    target = tmp_path / "result.json"
+    target.write_text('{"earlier": "paid run"}', encoding="utf-8")
+    calls, err = no_paid_calls(monkeypatch, [str(SAMPLES), "--out", str(target)])
+    assert calls == [] and "--force" in str(err)
+    assert target.read_text(encoding="utf-8") == '{"earlier": "paid run"}'
+
+
+def test_out_pointing_at_samples_is_refused_and_samples_unchanged(monkeypatch, tmp_path):
+    samples = tmp_path / "samples.jsonl"
+    original = SAMPLES.read_text(encoding="utf-8")
+    samples.write_text(original, encoding="utf-8")
+    for extra in ([], ["--force"]):
+        calls, _ = no_paid_calls(monkeypatch, [str(samples), "--out", str(samples), *extra])
+        assert calls == [] and samples.read_text(encoding="utf-8") == original
+
+
+def test_force_replaces_existing_result_only_at_the_end(monkeypatch, capsys, tmp_path):
+    target = tmp_path / "result.json"
+    target.write_text("old", encoding="utf-8")
+    run_main(monkeypatch, capsys, {}, extra_args=["--out", str(target), "--force"])
+    assert json.loads(target.read_text(encoding="utf-8"))["correct"] == 20
+    assert [f.name for f in tmp_path.iterdir()] == ["result.json"]  # no leftover temp files
+
+
+def test_interrupted_run_keeps_existing_result(monkeypatch, capsys, tmp_path):
+    target = tmp_path / "result.json"
+    target.write_text("old", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["run_eval.py", str(SAMPLES), "--out", str(target), "--force"])
+
+    def parse(**kw):
+        raise KeyboardInterrupt
+
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(parse=parse)))
+    monkeypatch.setattr("anthropic.Anthropic", lambda *a, **k: client)
+    with pytest.raises(KeyboardInterrupt):
+        run_eval.main()
+    assert target.read_text(encoding="utf-8") == "old"

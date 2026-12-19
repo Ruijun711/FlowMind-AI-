@@ -84,6 +84,19 @@ def test_extractor_handles_refusal():
     assert ClaudeExtractor(client=client).extract("x", NOW).draft is None
 
 
+def test_refusal_details_never_reach_the_log(caplog):
+    """Codex R3-M2: stop_details.explanation is free text that may quote the message."""
+    secret = "機密：明天下午三點在醫院回診 U_owner reply-token-SECRET"
+    details = SimpleNamespace(type="refusal", category="cyber", explanation=f"declined: {secret}")
+    client, _ = fake_client(SimpleNamespace(stop_reason="refusal", parsed_output=None,
+                                            stop_details=details))
+    with caplog.at_level("DEBUG"):
+        result = ClaudeExtractor(client=client).extract(secret, NOW)
+    assert result.failed and "extraction refused" in caplog.text
+    for private in ("機密", "U_owner", "reply-token-SECRET", "declined"):
+        assert private not in caplog.text
+
+
 def test_user_prompt_wraps_message():
     assert "<message>\n嗨\n</message>" in build_user_prompt("嗨", NOW)
 
@@ -238,3 +251,21 @@ def test_concurrent_upgrade_of_old_database_does_not_fail(tmp_path):
     assert errors == []
     cols = {r[1] for r in sqlite3.connect(path).execute("PRAGMA table_info(drafts)")}
     assert {"attempt_id", "attempt_started", "write_version"} <= cols
+
+
+
+def test_lease_expiry_boundary_at_microseconds(tmp_path):
+    """Lease is taken over only strictly after 5 minutes, whatever timezone `now` carries."""
+    from datetime import timedelta, timezone
+    from flowmind.store import INSERT_LEASE
+    store = DraftStore(str(tmp_path / "d.db"))
+    draft_id = store.create("U", EventDraft.from_output(ExtractionOutput(
+        is_event=True, title="t", start="2026-12-23T19:00:00+08:00", end="", all_day=False,
+        location="", confidence="high", reason=""), "x"))
+    start = datetime(2026, 12, 16, 10, 0, 0, tzinfo=timezone.utc)  # whole second
+    assert store.claim_insert(draft_id, "U", "A", now=start)
+    assert not store.claim_insert(draft_id, "U", "B", now=start + INSERT_LEASE)
+    same_moment_taipei = (start + INSERT_LEASE).astimezone(TAIPEI)
+    assert not store.claim_insert(draft_id, "U", "B", now=same_moment_taipei)
+    assert store.claim_insert(draft_id, "U", "B",
+                              now=(start + INSERT_LEASE + timedelta(microseconds=1)).astimezone(TAIPEI))

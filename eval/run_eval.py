@@ -3,18 +3,22 @@
 Reference time is fixed at 2026-12-16 10:00 (Wed, Asia/Taipei) so expected answers stay valid.
 Calls the Claude API once per sample (costs money).
 
-Usage: python eval/run_eval.py [samples.jsonl] [--out results.json]
+Usage: python eval/run_eval.py [samples.jsonl] [--out results.json] [--force]
 
 Samples with a "note" field (e.g. #5, whose weekday contradicts its date) are scored as usual
 and also listed separately, so a pass there is not read as handling the contradiction.
 --out writes per-sample results (no API keys); use it to keep a record of a paid run.
+It refuses to overwrite an existing file unless --force is given, never accepts the samples file,
+and replaces the target only after the full result is written.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics
+import tempfile
 import sys
 import time
 from datetime import datetime
@@ -46,19 +50,46 @@ def load_samples(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def prepare_out(out: str, samples_path: Path, force: bool) -> Path:
+    """Check the result file before any paid call, without touching existing files."""
+    out_path = Path(out)
+    if out_path.exists() and out_path.resolve() == samples_path.resolve():
+        raise SystemExit("--out 不能指向樣本檔。")
+    if out_path.is_dir():
+        raise SystemExit(f"--out 是資料夾：{out_path}")
+    if out_path.exists() and not force:
+        raise SystemExit(f"{out_path} 已存在。換一個檔名，或加上 --force 覆寫。")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, probe = tempfile.mkstemp(dir=out_path.parent, prefix=".probe-", suffix=".tmp")
+    os.close(fd)
+    os.remove(probe)
+    return out_path
+
+
+def write_atomic(path: Path, text: str) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
 def main() -> None:
     from flowmind.extractor import ClaudeExtractor
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("samples", nargs="?", default=str(Path(__file__).with_name("samples.jsonl")))
     parser.add_argument("--out", help="write per-sample results as JSON")
+    parser.add_argument("--force", action="store_true", help="allow --out to replace an existing file")
     args = parser.parse_args(sys.argv[1:])
 
-    samples = load_samples(Path(args.samples))
-    out_path = Path(args.out) if args.out else None
-    if out_path:  # fail before any paid call, not after
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text("", encoding="utf-8")
+    samples_path = Path(args.samples)
+    samples = load_samples(samples_path)
+    out_path = prepare_out(args.out, samples_path, args.force) if args.out else None  # before paying
     extractor = ClaudeExtractor()
     correct, rows = 0, []
     for s in samples:
@@ -89,10 +120,10 @@ def main() -> None:
     times = [r["ms"] for r in rows]
     print(f"辨識耗時：中位數 {statistics.median(times)} ms，最長 {max(times)} ms")
     if out_path:
-        out_path.write_text(json.dumps({
+        write_atomic(out_path, json.dumps({
             "reference_now": REFERENCE_NOW.isoformat(), "model": extractor.model,
             "effort": extractor.effort, "correct": correct, "total": len(samples),
-            "passed": passed, "samples": rows}, ensure_ascii=False, indent=2), encoding="utf-8")
+            "passed": passed, "samples": rows}, ensure_ascii=False, indent=2))
     sys.exit(0 if passed else 1)
 
 

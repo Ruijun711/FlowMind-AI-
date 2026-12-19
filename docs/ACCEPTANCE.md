@@ -15,6 +15,7 @@ New-Item -ItemType Directory -Force eval\results | Out-Null
 
 - **通過**：至少 18/20。腳本結束碼 0 表示通過。
 - **第 5 題另列**：訊息寫「12月22日（一）」，但當天是星期二。輸出最後的「另列 #5」要分開記錄，答對只代表選了數字日期，不代表能辨認矛盾。
+- **結果檔不會被覆寫**：`--out` 指向已存在的檔案時，腳本在付費前就停止，要覆寫請加 `--force`。完整結果寫好後才取代原檔，中途中斷時舊檔不變。
 - **單題呼叫失敗**（例如 API 暫時過載）算答錯，腳本會繼續跑完，不浪費已付費的結果。
 - **輸出也會列出辨識耗時**的中位數與最長值，可預估 FM-06 的 LINE 回覆等待時間。
 - **未達標時**：調整 `flowmind/extractor.py` 的提示詞後重跑。兩輪後仍低於 90%，依 PRD 第 4 節暫停擴充。
@@ -36,7 +37,7 @@ INFO:flowmind.app:timing kind=text outcome=card extract_ms=6120 reply_ok=True li
 ```
 
 - `line_to_reply_ms`：LINE 收到訊息到送出回覆的時間。
-- `reply_ok=False` 表示卡片沒送到，多半是處理太久導致 reply token 過期。
+- `reply_ok=False` 表示程式沒有取得 LINE 回覆成功的確認，常見原因是處理太久導致 reply token 過期。LINE 仍可能已送出，請核對手機是否收到卡片，並由開發者確認失敗原因。
 
 傳 5 則不同的約時間訊息，記錄下表。若有 `reply_ok=False`，先停止後續驗收，回報給開發者評估改用延遲通知。
 

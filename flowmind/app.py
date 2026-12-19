@@ -29,7 +29,7 @@ MSG_CALENDAR_UNKNOWN = ("寫入 Google 日曆失敗或沒有回應，無法確�
 MSG_ADDED_AFTER_IGNORE = ("先前按下的「加入日曆」已在 Google 日曆建立這筆行程，但你之後選了忽略。"
                           "請到日曆查看，不需要的話直接刪除。")
 MSG_IN_PROGRESS = ("這筆行程正在加入日曆，請稍候。"
-                   "若幾分鐘後仍沒有結果，請先查看日曆再按一次「加入日曆」。")
+                   "若幾分鐘後仍沒有結果，請先查看日曆；沒有這筆行程時，再按一次「加入日曆」。")
 MSG_LEGACY_DRAFT = ("這張卡片是更新前建立的，為避免重複新增，不會自動加入日曆。"
                     "請先查看 Google 日曆，需要的話重新轉傳訊息。")
 MSG_CALENDAR_CONFLICT = ("Google 日曆裡這筆行程已被刪除或無法核對，所以沒有再次新增。"
@@ -99,8 +99,9 @@ def create_app(
                  outcome, extract_ms, reply_ok, since_line)
 
     def handle_confirm(user_id: str, token: str, draft_id: str) -> None:
-        # Only the attempt holding the lease writes, so concurrent clicks never race in Google
-        # and a failing attempt cannot undo another attempt's success.
+        # While a lease is valid only its holder calls Google, and a failing attempt cannot undo
+        # another attempt's success. After a lease expires a new attempt may start while the old
+        # request is still running in Google; the fixed event id then limits, not rules out, duplicates.
         attempt_id = uuid.uuid4().hex
         if not store.claim_insert(draft_id, user_id, attempt_id):
             reply(token, cards.text(_not_pending_message(store, draft_id, user_id)))
@@ -117,7 +118,7 @@ def create_app(
                 reply(token, cards.text(_not_pending_message(store, draft_id, user_id)))
             return
         if store.finish_insert(draft_id, link) == IGNORED:
-            reply(token, cards.text(MSG_ADDED_AFTER_IGNORE + (f"\n{link}" if link else "")))
+            reply(token, cards.text(_added_after_ignore(store.get(draft_id))))
             return
         msg = f"✅ 已加入日曆：{stored.draft.title}\n🕐 {stored.draft.when_text(clock().date())}"
         reply(token, cards.text(msg + (f"\n{link}" if link else "")))
@@ -180,7 +181,15 @@ def _safe_error(e: Exception) -> str:
     """Error type and HTTP status only: exception text may echo messages, ids or tokens."""
     status = getattr(getattr(e, "resp", None), "status", None) or getattr(
         getattr(e, "response", None), "status_code", None)
-    return type(e).__name__ + (f" status={status}" if status else "")
+    try:
+        code = int(status) if status is not None and not isinstance(status, bool) else None
+    except (TypeError, ValueError):
+        code = None
+    return type(e).__name__ + (f" status={code}" if code is not None and 100 <= code <= 599 else "")
+
+
+def _added_after_ignore(stored) -> str:
+    return MSG_ADDED_AFTER_IGNORE + (f"\n{stored.calendar_link}" if stored.calendar_link else "")
 
 
 def _not_pending_message(store: DraftStore, draft_id: str, user_id: str) -> str:
@@ -194,6 +203,8 @@ def _not_pending_message(store: DraftStore, draft_id: str, user_id: str) -> str:
         return MSG_IN_PROGRESS
     if stored.status == CONFIRMED:
         return "這筆行程已經加入日曆了。"
+    if stored.status == IGNORED and stored.calendar_written:
+        return _added_after_ignore(stored)
     if stored.status == IGNORED:
         return "這筆行程已經忽略了，如需加入請重新轉傳訊息。"
     return "這筆行程目前無法處理，請重新轉傳訊息。"

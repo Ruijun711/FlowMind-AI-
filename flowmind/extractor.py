@@ -70,7 +70,7 @@ class ClaudeExtractor:
             messages=[{"role": "user", "content": build_user_prompt(text, now)}],
         )
         if response.stop_reason == "refusal":
-            log.warning("extraction refused: %s", getattr(response, "stop_details", None))
+            log.warning("extraction refused")  # stop_details may quote the message: never log it
             return ExtractResult(None, "refusal", failed=True)
         out = response.parsed_output
         if out is None:

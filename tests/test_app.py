@@ -14,6 +14,7 @@ from flowmind.app import (MSG_CALENDAR_CONFLICT, MSG_CALENDAR_UNKNOWN, MSG_ERROR
 from flowmind.calendar_client import CalendarConflict
 from flowmind.extractor import ClaudeExtractor, ExtractResult
 from flowmind.models import TAIPEI, EventDraft, ExtractionOutput
+from flowmind.app import _safe_error
 from flowmind.store import DraftStore
 
 SECRET = "test-secret"
@@ -580,3 +581,67 @@ def test_error_logs_never_contain_text_user_id_or_tokens(env, caplog):
     assert "calendar insert failed: RuntimeError" in caplog.text
     for private in (secret_text, USER, "reply-token-SECRET", draft_id):
         assert private not in caplog.text
+
+
+
+# ---- Codex round 3 ----------------------------------------------------------
+def test_late_success_on_ignored_card_is_remembered_when_reply_is_lost(env):
+    """R3-M1: A's 'event created' reply fails; clicking the card later must still say so."""
+    client, ext, line, cal, store = env
+    draft_id = new_draft(client, ext, line)
+    original_insert, original_reply = cal.insert, line.reply
+
+    def stalled_then_succeeds(draft, did):
+        expire_lease(store, did)
+        assert store.claim_insert(did, USER, "attempt-B") and store.release_insert(did, "attempt-B")
+        assert store.transition(did, USER, "pending", "ignored")
+        line.reply = lambda token, messages: (_ for _ in ()).throw(RuntimeError("token expired"))
+        return original_insert(draft, did)
+
+    cal.insert = stalled_then_succeeds
+    post(client, postback("confirm", draft_id))
+    stored = store.get(draft_id)
+    assert stored.status == "ignored" and stored.calendar_written and stored.calendar_link
+    line.reply = original_reply
+    calls = cal.calls
+    for action, token in (("confirm", "later-1"), ("ignore", "later-2")):
+        post(client, postback(action, draft_id, token=token))
+        text = line.replies[-1][1][0]["text"]
+        assert text.startswith(MSG_ADDED_AFTER_IGNORE) and stored.calendar_link in text
+    assert cal.calls == calls  # no further Google writes
+
+
+def test_plain_ignored_card_is_not_reported_as_written(env):
+    client, ext, line, cal, store = env
+    draft_id = new_draft(client, ext, line)
+    post(client, postback("ignore", draft_id))
+    post(client, postback("confirm", draft_id, token="r9"))
+    assert "已經忽略" in line.replies[-1][1][0]["text"] and not store.get(draft_id).calendar_written
+
+
+def test_late_success_on_pending_draft_confirms_and_stops_writing(env):
+    client, ext, line, cal, store = env
+    draft_id = new_draft(client, ext, line)
+
+    def stalled_then_succeeds(draft, did):
+        expire_lease(store, did)
+        assert store.claim_insert(did, USER, "attempt-B") and store.release_insert(did, "attempt-B")
+        return f"https://calendar.google.com/event?eid={did}"
+
+    cal.insert = stalled_then_succeeds
+    post(client, postback("confirm", draft_id))
+    assert store.get(draft_id).status == "confirmed" and store.get(draft_id).calendar_written
+    post(client, postback("confirm", draft_id, token="r9"))
+    assert "已經加入日曆了" in line.replies[-1][1][0]["text"]
+
+
+@pytest.mark.parametrize("status,shown", [
+    (503, "status=503"), ("409", "status=409"), (True, ""), (9999, ""),
+    ("U_owner reply-token-SECRET", ""), (SimpleNamespace(), ""),
+])
+def test_safe_error_only_prints_valid_http_codes(status, shown):
+    """R3-M2: an arbitrary object's repr must not leak into the log line."""
+    err = RuntimeError("secret")
+    err.response = SimpleNamespace(status_code=status)
+    text = _safe_error(err)
+    assert text == "RuntimeError" + (f" {shown}" if shown else "")
