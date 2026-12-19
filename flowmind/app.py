@@ -62,7 +62,8 @@ def create_app(
     store: DraftStore,
     clock: Callable[[], datetime] = lambda: datetime.now(TAIPEI),
 ) -> FastAPI:
-    app = FastAPI(title="FlowMind")
+    # The tunnel makes this server public: expose only /callback and /healthz, no API docs.
+    app = FastAPI(title="FlowMind", docs_url=None, redoc_url=None, openapi_url=None)
 
     def reply(token: str | None, *messages: dict) -> bool:
         if not token:

@@ -213,7 +213,18 @@ $tmp = Join-Path $env:TEMP ("flowmind-" + [guid]::NewGuid())
 
 ## 2026-12-19 · FM-06 設定手冊
 
-負責人選擇在 FM-05 之前先準備 FM-06。新增 [docs/SETUP.md](SETUP.md)，逐步說明 LINE 官方帳號與 Messaging API 頻道、Google 私人測試日曆與 OAuth 授權、`.env`、啟動服務、Cloudflare 臨時 HTTPS 通道、Webhook、取得使用者 ID、試傳與疑難排解，並提醒測試狀態的 Google 授權約 7 天失效、通道網址每次重開都會變、金鑰外流時的處理。README 與實測手冊改連到這份手冊。只有文件變更，未改程式。
+負責人選擇在 FM-05 之前先準備 FM-06。新增 [docs/SETUP.md](SETUP.md)，逐步說明 LINE 官方帳號與 Messaging API 頻道、Google 私人測試日曆與 OAuth 授權、`.env`、啟動服務、Cloudflare 臨時 HTTPS 通道、Webhook、取得使用者 ID、試傳與疑難排解，並提醒測試狀態的 Google 授權約 7 天失效、通道網址每次重開都會變、金鑰外流時的處理。README 與實測手冊改連到這份手冊。
+
+**Codex 審查 `ef35937`**　Request changes（2 高、5 中、5 低），均為文件問題，已全部修正：
+
+| 嚴重度 | 問題 | 修正 |
+| --- | --- | --- |
+| 高 | 電腦上已有的同名環境變數會蓋過 `.env`，可能寫進主要日曆；改 `.env` 後要重啟沒寫清楚 | 第 3 步加入只列名稱的環境變數檢查與移除方式，新增「什麼時候要重新啟動」表，試傳前再確認日曆 |
+| 高 | 寫入失敗訊息被解釋成「一定沒寫入」，可能讓人重傳訊息造成重複 | 新增「收到寫入失敗時」：先查日曆、必要時重新授權、只按原卡片，不要重傳 |
+| 中 | 缺 Python／`.venv` 前置條件；未揭露原文送 Claude 與 `calendar.events` 的授權範圍；Webhook 範例易重複 `https://`；排錯沒區分 secret 與 access token；Windows 隱藏副檔名易誤命名憑證檔 | 補前置檢查、隱私說明（建議測試帳號與虛構訊息）、完整網址範例、依紀錄內容分辨 secret／token 的排錯表、副檔名提醒與 `git check-ignore` 檢查 |
+| 低 | 費用敘述不精確、`healthz` 輸出格式、公開入口描述過廣、可能沒有 `winget`、接通與正式驗收未區分 | 逐項修正；開頭區分「可先接通」與「FM-05 後正式驗收」 |
+
+**順帶的程式與設定**　通道開啟後服務是公開的，關閉 FastAPI 預設的 `/docs`、`/redoc`、`/openapi.json`，只留 `/callback` 與 `/healthz`，新增測試（還原設定時測試失敗）。`.gitignore` 加入 Google 原始下載檔名 `client_secret*.json`、常見誤命名與 SQLite 暫存檔。174 項離線測試全數通過，連跑 3 次結果相同。
 
 ## v0.1 · 依功能逐張驗收
 

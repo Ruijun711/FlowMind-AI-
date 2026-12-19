@@ -7,3 +7,11 @@ credentials.json
 token.json
 *.db
 eval/private/
+# Google OAuth downloads and common misnamings (Windows may hide extensions)
+client_secret*.json
+credentials.json.*
+token.json.*
+# SQLite side files
+*.db-journal
+*.db-wal
+*.db-shm

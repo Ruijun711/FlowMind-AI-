@@ -671,3 +671,11 @@ def test_unusable_date_is_logged_as_bad_date_not_no_event(tmp_path, caplog):
         post(client, text_event("改天找時間聚餐"))
     assert "outcome=bad_date" in caplog.text and "改天" not in caplog.text
     assert store.created == []
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_public_server_exposes_no_api_docs(env, path):
+    # Through the HTTPS tunnel the server is public; only /callback and /healthz should answer.
+    client, *_ = env
+    assert client.get(path).status_code == 404
+    assert client.get("/healthz").json() == {"ok": True}
