@@ -40,7 +40,7 @@ New-Item -ItemType Directory -Force eval\results | Out-Null
 
 ## FM-06 · 手機端到端驗收
 
-**需要**：完成 FM-05，並設定 LINE 頻道、Google 授權與 HTTPS 轉送。依 [README](../README.md) 第 1 到 3 步完成設定。**務必使用私人測試日曆**，把 `GOOGLE_CALENDAR_ID` 設成該日曆的 ID。
+**需要**：完成 FM-05，並設定 LINE 頻道、Google 授權與 HTTPS 轉送。依 [FM-06 設定手冊](SETUP.md) 逐步完成設定。**務必使用私人測試日曆**，把 `GOOGLE_CALENDAR_ID` 設成該日曆的 ID。
 
 ### 1. 先量測回覆時間
 
