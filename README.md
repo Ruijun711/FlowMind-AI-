@@ -56,6 +56,8 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 | `GOOGLE_TOKEN_PATH`、`GOOGLE_CALENDAR_ID` | 預設讀取 `token.json`，寫入授權帳號的 `primary` 日曆。建議先指定私人測試日曆的 ID。 |
 | `FLOWMIND_DB_PATH` | SQLite 草稿資料庫，預設為 `flowmind.db`。 |
 
+留空或只有空白的設定項目一律視為未填，改用預設值。`LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN` 沒有預設值，留空時服務拒絕啟動，錯誤訊息只寫出缺少的項目名稱。`ANTHROPIC_API_KEY` 留空時視同沒有設定，改用其他已登入的憑證。
+
 ### 2. 授權 Google 日曆
 
 在 [Google Cloud Console](https://console.cloud.google.com/) 啟用 Google Calendar API，設定 OAuth 同意畫面並建立桌面應用程式用戶端。下載設定檔，放在根目錄並命名為 `credentials.json`。在瀏覽器選擇要授權的 Google 帳號。

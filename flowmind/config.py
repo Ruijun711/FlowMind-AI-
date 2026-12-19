@@ -20,16 +20,37 @@ class Settings:
     claude_effort: str = "medium"
 
 
+class MissingSetting(RuntimeError):
+    """A required setting is unset or blank. The message names it, never its value."""
+
+
+def _optional(name: str, default: str) -> str:
+    """Unset, empty and whitespace-only values all mean "use the default"."""
+    value = os.getenv(name, "").strip()
+    return value or default
+
+
+def _required(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise MissingSetting(f"{name} 未設定，請在 .env 填入後再啟動")
+    return value
+
+
 def load_settings() -> Settings:
     load_dotenv()
+    # A blank ANTHROPIC_API_KEY= line would make the SDK send an empty key instead of
+    # falling back to other credentials (such as `ant auth login`), so drop it.
+    if not os.getenv("ANTHROPIC_API_KEY", "").strip():
+        os.environ.pop("ANTHROPIC_API_KEY", None)
     allowed = os.getenv("ALLOWED_LINE_USER_IDS", "")
     return Settings(
-        line_channel_secret=os.environ["LINE_CHANNEL_SECRET"],
-        line_channel_access_token=os.environ["LINE_CHANNEL_ACCESS_TOKEN"],
+        line_channel_secret=_required("LINE_CHANNEL_SECRET"),
+        line_channel_access_token=_required("LINE_CHANNEL_ACCESS_TOKEN"),
         allowed_line_user_ids=frozenset(u.strip() for u in allowed.split(",") if u.strip()),
-        db_path=os.getenv("FLOWMIND_DB_PATH", "flowmind.db"),
-        google_token_path=os.getenv("GOOGLE_TOKEN_PATH", "token.json"),
-        google_calendar_id=os.getenv("GOOGLE_CALENDAR_ID", "primary"),
-        claude_model=os.getenv("CLAUDE_MODEL", "claude-opus-5-5"),
-        claude_effort=os.getenv("CLAUDE_EFFORT", "medium"),
+        db_path=_optional("FLOWMIND_DB_PATH", "flowmind.db"),
+        google_token_path=_optional("GOOGLE_TOKEN_PATH", "token.json"),
+        google_calendar_id=_optional("GOOGLE_CALENDAR_ID", "primary"),
+        claude_model=_optional("CLAUDE_MODEL", "claude-opus-5-5"),
+        claude_effort=_optional("CLAUDE_EFFORT", "medium"),
     )
