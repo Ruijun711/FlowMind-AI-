@@ -127,7 +127,7 @@ FlowMind 只在啟動時讀一次設定。
 Get-ChildItem Env: | Where-Object Name -Match '^(LINE_CHANNEL_SECRET|LINE_CHANNEL_ACCESS_TOKEN|GOOGLE_CALENDAR_ID|GOOGLE_TOKEN_PATH|ALLOWED_LINE_USER_IDS|ANTHROPIC_API_KEY|CLAUDE_MODEL|CLAUDE_EFFORT|FLOWMIND_DB_PATH)$' | Select-Object Name
 ```
 
-有列出名稱時，先在這個視窗用 `Remove-Item Env:名稱` 移除，這只對目前這個視窗有效，所以第 4 步請沿用這個視窗。若每次開新視窗都會出現，代表是系統設定裡的永久變數：確認不是其他程式需要的，再到「控制台 → 系統 → 進階系統設定 → 環境變數」刪除，然後重開 PowerShell。
+有列出名稱時，先在這個視窗用 `Remove-Item Env:名稱` 移除，這只對目前這個視窗有效，所以第 4 步請沿用這個視窗。若每次開新視窗都會出現，多半是系統設定裡的永久變數（也可能來自 PowerShell 設定檔或啟動它的程式）：確認不是其他程式需要的，再到「控制台 → 系統 → 進階系統設定 → 環境變數」刪除，然後重開 PowerShell。
 
 最後確認 Git 會略過 `.env`，應顯示 `.env`：
 
