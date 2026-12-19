@@ -305,3 +305,15 @@ def test_fallback_parameters_only_for_models_that_accept_them(model, with_fallba
     call = msgs.calls[-1]
     assert call["model"] == model and call["output_config"] == {"effort": "low"}
     assert ("fallbacks" in call) == with_fallback and ("betas" in call) == with_fallback
+
+
+
+def test_extractor_reports_served_model_and_fallback():
+    usage = SimpleNamespace(iterations=[SimpleNamespace(type="message"), SimpleNamespace(type="fallback_message")])
+    client, _ = fake_client(SimpleNamespace(stop_reason="end_turn", parsed_output=out(),
+                                            model="claude-opus-4-8", usage=usage))
+    result = ClaudeExtractor(client=client).extract("明天開會", NOW)
+    assert result.served_model == "claude-opus-4-8" and result.used_fallback
+    client, _ = fake_client(SimpleNamespace(stop_reason="end_turn", parsed_output=out()))  # no fields
+    result = ClaudeExtractor(client=client).extract("明天開會", NOW)
+    assert result.served_model == "" and not result.used_fallback

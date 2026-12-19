@@ -228,16 +228,25 @@ def test_read_only_target_with_force_fails_before_any_paid_call(monkeypatch, tmp
 
 
 # ---- choosing the model to evaluate -----------------------------------------
-def run_with_model(monkeypatch, capsys, tmp_path, extra_args):
+def run_with_model(monkeypatch, capsys, tmp_path, extra_args, fallback_ids=()):
     samples = run_eval.load_samples(SAMPLES)
     calls = []
 
+    before_first_call = []
+
     def parse(**kw):
+        if not calls:  # no assertion here: run_eval would swallow it as an API error
+            before_first_call.append(capsys.readouterr().out)
         calls.append(kw)
-        if len(calls) == 1:
-            assert "模型 " in capsys.readouterr().out  # header printed before the first paid call
         s = samples[len(calls) - 1]
-        return response(parsed=output(s["is_event"], s.get("start", ""), s.get("all_day", False)))
+        reply = response(parsed=output(s["is_event"], s.get("start", ""), s.get("all_day", False)))
+        if s["id"] in fallback_ids:
+            reply.model = "claude-opus-4-8"
+            reply.usage = SimpleNamespace(iterations=[SimpleNamespace(type="message"),
+                                                      SimpleNamespace(type="fallback_message")])
+        else:
+            reply.model = kw["model"]
+        return reply
 
     client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(parse=parse)))
     monkeypatch.setattr("anthropic.Anthropic", lambda *a, **k: client)
@@ -245,6 +254,8 @@ def run_with_model(monkeypatch, capsys, tmp_path, extra_args):
     monkeypatch.setattr(sys, "argv", ["run_eval.py", str(SAMPLES), "--out", str(target), *extra_args])
     with pytest.raises(SystemExit):
         run_eval.main()
+    run_with_model.header = before_first_call[0] if before_first_call else ""
+    run_with_model.out = capsys.readouterr().out
     return calls, json.loads(target.read_text(encoding="utf-8"))
 
 
@@ -255,6 +266,8 @@ def test_model_and_effort_flags_reach_every_call_and_the_record(monkeypatch, cap
     assert all(c["model"] == "claude-haiku-5-5" and c["output_config"] == {"effort": "low"} for c in calls)
     assert all("fallbacks" not in c for c in calls)
     assert data["model"] == "claude-haiku-5-5" and data["effort"] == "low" and data["fallbacks"] is False
+    assert "模型 claude-haiku-5-5｜effort low" in run_with_model.header  # shown before paying
+    assert all(r["served_model"] == "claude-haiku-5-5" and not r["fallback"] for r in data["samples"])
 
 
 def test_env_model_setting_does_not_change_what_is_evaluated(monkeypatch, capsys, tmp_path):
@@ -268,3 +281,22 @@ def test_env_model_setting_does_not_change_what_is_evaluated(monkeypatch, capsys
 def test_unknown_effort_is_rejected_before_any_paid_call(monkeypatch, tmp_path):
     calls, _ = no_paid_calls(monkeypatch, [str(SAMPLES), "--effort", "ultra"])
     assert calls == []
+
+
+
+def test_fallback_answers_are_recorded_per_sample_and_counted(monkeypatch, capsys, tmp_path):
+    """Codex: a refusal rescued by the fallback model must not pass as the requested model."""
+    calls, data = run_with_model(monkeypatch, capsys, tmp_path, ["--model", "claude-sonnet-5-5"],
+                                 fallback_ids={3, 7})
+    rows = {r["id"]: r for r in data["samples"]}
+    assert rows[3]["fallback"] and rows[3]["served_model"] == "claude-opus-4-8"
+    assert not rows[1]["fallback"] and rows[1]["served_model"] == "claude-sonnet-5-5"
+    assert data["fallback_count"] == 2 and data["fallbacks"] is True
+    assert "其中 2 題由備援模型作答" in run_with_model.out
+
+
+def test_no_fallback_flag_measures_the_model_alone(monkeypatch, capsys, tmp_path):
+    calls, data = run_with_model(monkeypatch, capsys, tmp_path,
+                                 ["--model", "claude-opus-5-5", "--no-fallback"])
+    assert all("fallbacks" not in c and "betas" not in c for c in calls)
+    assert data["fallbacks"] is False and "備援模型：無" in run_with_model.header

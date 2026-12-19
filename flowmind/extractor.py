@@ -40,6 +40,8 @@ class ExtractResult:
     reason: str
     failed: bool = False  # provider gave no usable answer (refusal / no parsed output)
     claimed_event: bool = False  # model said is_event=True (even if the date was unusable)
+    served_model: str = ""  # model id the API reports as having answered
+    used_fallback: bool = False  # a server-side fallback model ran after a refusal
 
 
 def build_user_prompt(text: str, now: datetime, days: int = 28) -> str:
@@ -57,14 +59,20 @@ def build_user_prompt(text: str, now: datetime, days: int = 28) -> str:
 
 class ClaudeExtractor:
     def __init__(self, client: anthropic.Anthropic | None = None,
-                 model: str = "claude-opus-5-5", effort: str = "medium") -> None:
+                 model: str = "claude-opus-5-5", effort: str = "medium", fallbacks: bool = True) -> None:
         self.client = client or anthropic.Anthropic()
         self.model = model
         self.effort = effort
+        self.fallbacks = fallbacks
+
+    @property
+    def uses_fallback(self) -> bool:
+        """Server-side refusal fallbacks are requested only for models that accept them."""
+        return self.fallbacks and self.model in FALLBACK_MODELS
 
     def extract(self, text: str, now: datetime) -> ExtractResult:
         fallback = ({"betas": [FALLBACK_BETA], "fallbacks": "default"}  # re-run if this one declines
-                    if self.model in FALLBACK_MODELS else {})
+                    if self.uses_fallback else {})
         response = self.client.beta.messages.parse(
             model=self.model,
             max_tokens=16000,
@@ -74,12 +82,21 @@ class ClaudeExtractor:
             output_format=ExtractionOutput,
             messages=[{"role": "user", "content": build_user_prompt(text, now)}],
         )
+        served = _served_by(response)
         if response.stop_reason == "refusal":
             log.warning("extraction refused")  # stop_details may quote the message: never log it
-            return ExtractResult(None, "refusal", failed=True)
+            return ExtractResult(None, "refusal", failed=True, **served)
         out = response.parsed_output
         if out is None:
             return ExtractResult(None, f"no parsed output (stop_reason={response.stop_reason})",
-                                 failed=True)
+                                 failed=True, **served)
         return ExtractResult(EventDraft.from_output(out, source_text=text), out.reason,
-                             claimed_event=out.is_event)
+                             claimed_event=out.is_event, **served)
+
+
+def _served_by(response) -> dict:
+    """Which model answered, and whether a fallback ran (usage.iterations has a fallback_message)."""
+    iterations = getattr(getattr(response, "usage", None), "iterations", None) or []
+    model = getattr(response, "model", "")
+    return {"served_model": model if isinstance(model, str) else "",
+            "used_fallback": any(getattr(i, "type", None) == "fallback_message" for i in iterations)}

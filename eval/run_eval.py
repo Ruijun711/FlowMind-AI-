@@ -3,10 +3,13 @@
 Reference time is fixed at 2026-12-16 10:00 (Wed, Asia/Taipei) so expected answers stay valid.
 Calls the Claude API once per sample (costs money).
 
-Usage: python eval/run_eval.py [samples.jsonl] [--model M] [--effort E] [--out results.json] [--force]
+Usage: python eval/run_eval.py [samples.jsonl] [--model M] [--effort E] [--no-fallback]
+                              [--out results.json] [--force]
 
 The model and effort come only from --model/--effort (defaults: ClaudeExtractor's), never from
-.env, and are printed before the first paid call so the run being paid for is visible.
+.env, and are printed before the first paid call so the run being paid for is visible (the run
+starts right away; it does not wait for confirmation). Each sample records the model that
+actually answered and whether a server-side fallback ran; --no-fallback measures the model alone.
 
 Samples with a "note" field (e.g. #5, whose weekday contradicts its date) are scored as usual
 and also listed separately, so a pass there is not read as handling the contradiction.
@@ -100,12 +103,14 @@ def _commit(tmp: str, path: Path, force: bool) -> None:
 
 
 def main() -> None:
-    from flowmind.extractor import FALLBACK_MODELS, ClaudeExtractor
+    from flowmind.extractor import ClaudeExtractor
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("samples", nargs="?", default=str(Path(__file__).with_name("samples.jsonl")))
     parser.add_argument("--model", default="claude-opus-5-5", help="Claude model id to evaluate")
     parser.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
+    parser.add_argument("--no-fallback", action="store_true",
+                        help="do not request server-side refusal fallbacks (measure the model alone)")
     parser.add_argument("--out", help="write per-sample results as JSON")
     parser.add_argument("--force", action="store_true", help="allow --out to replace an existing file")
     args = parser.parse_args(sys.argv[1:])
@@ -113,12 +118,13 @@ def main() -> None:
     samples_path = Path(args.samples)
     samples = load_samples(samples_path)
     out_path = prepare_out(args.out, samples_path, args.force) if args.out else None  # before paying
-    extractor = ClaudeExtractor(model=args.model, effort=args.effort)
-    fallback = "有" if args.model in FALLBACK_MODELS else "無"
+    extractor = ClaudeExtractor(model=args.model, effort=args.effort, fallbacks=not args.no_fallback)
+    fallback = "有" if extractor.uses_fallback else "無"
     print(f"模型 {args.model}｜effort {args.effort}｜拒答時自動改用備援模型：{fallback}｜共 {len(samples)} 題")
     correct, rows = 0, []
     for s in samples:
         started = time.perf_counter()
+        served, used_fallback = "", False
         try:
             result = extractor.extract(s["text"], REFERENCE_NOW)
         except Exception as e:  # API error: count as wrong, keep going so the paid run is not lost
@@ -126,6 +132,7 @@ def main() -> None:
             ok, got = False, f"呼叫失敗（{type(e).__name__}）"
         elapsed_ms = round((time.perf_counter() - started) * 1000)
         if result is not None:
+            served, used_fallback = result.served_model, result.used_fallback
             ok, got = score(s, result.draft)
             if result.failed:  # provider failure never counts as a correct answer
                 ok, got = False, f"辨識失敗（{result.reason}）"
@@ -133,8 +140,10 @@ def main() -> None:
                 ok, got = False, "判定為行程但日期無法使用"
         correct += ok
         rows.append({"id": s["id"], "ok": bool(ok), "expected": s.get("start", "無行程"), "got": got,
-                     "ms": elapsed_ms, "note": s.get("note", "")})
-        print(f"{'✓' if ok else '✗'} #{s['id']:>2} {s['text']}\n     預期 {s.get('start', '無行程')}｜得到 {got}")
+                     "ms": elapsed_ms, "note": s.get("note", ""), "served_model": served,
+                     "fallback": used_fallback})
+        mark = f"｜備援作答：{served or '未知模型'}" if used_fallback else ""
+        print(f"{'✓' if ok else '✗'} #{s['id']:>2} {s['text']}\n     預期 {s.get('start', '無行程')}｜得到 {got}{mark}")
 
     rate = correct / len(samples)
     passed = rate >= PASS_RATE
@@ -144,10 +153,14 @@ def main() -> None:
             print(f"另列 #{r['id']}：{'✓' if r['ok'] else '✗'}（{r['note']}）")
     times = [r["ms"] for r in rows]
     print(f"辨識耗時：中位數 {statistics.median(times)} ms，最長 {max(times)} ms")
+    fallback_count = sum(r["fallback"] for r in rows)
+    if fallback_count:
+        print(f"其中 {fallback_count} 題由備援模型作答，正確率包含備援效果。")
     if out_path:
         write_atomic(out_path, force=args.force, text=json.dumps({
             "reference_now": REFERENCE_NOW.isoformat(), "model": extractor.model,
-            "effort": extractor.effort, "fallbacks": args.model in FALLBACK_MODELS, "correct": correct, "total": len(samples),
+            "effort": extractor.effort, "fallbacks": extractor.uses_fallback,
+            "fallback_count": fallback_count, "correct": correct, "total": len(samples),
             "passed": passed, "samples": rows}, ensure_ascii=False, indent=2))
     sys.exit(0 if passed else 1)
 

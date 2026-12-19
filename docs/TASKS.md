@@ -133,7 +133,18 @@ $tmp = Join-Path $env:TEMP ("flowmind-" + [guid]::NewGuid())
 
 **驗證**　127 項離線測試全數通過，連跑 3 次結果相同。分別拿掉三項修正時，對應測試都會失敗。尚未呼叫真實 API。
 
-**下一步**　Codex 審查本次 commit。之後 FM-05 需要負責人登入 Claude Console 或提供金鑰，並同意三個模型各跑一次的費用。
+**Codex 審查 `0880d4e`**　Approve with comments，三項修正正確，未發現 FM-01 至 FM-04 退化。另指出兩項中嚴重度問題，已修正：
+
+| 問題 | 修正 |
+| --- | --- |
+| 拒答後由服務端備援模型作答的題目，仍算在要求的模型上，無法比較純模型能力 | `ExtractResult` 新增 `served_model`、`used_fallback`（讀 `response.model` 與 `usage.iterations` 的 `fallback_message`）。結果檔逐題記錄並統計 `fallback_count`，新增 `--no-fallback` 只測模型本身 |
+| 「付費前印出模型」的測試在假 API 內斷言，會被評估腳本的例外處理吞掉而假通過 | 改為先收集首次呼叫前的輸出，結束後再斷言模型與 effort |
+
+手冊補充：印出設定後立即開始呼叫，不會等待確認。
+
+**驗證**　130 項離線測試全數通過，連跑 3 次結果相同。拿掉付費前印出、逐題備援紀錄、備援偵測、`--no-fallback` 時，對應測試都會失敗。
+
+**FM-05 建議指令**　每次明確指定模型、effort 與不同的輸出檔，不加 `--force`：Haiku → Sonnet → Opus，effort 均為 medium。需負責人登入 Claude Console 或提供金鑰，並同意費用。
 
 ## v0.1 · 依功能逐張驗收
 
