@@ -115,6 +115,7 @@ def test_dotenv_file_does_not_override_existing_environment(monkeypatch, tmp_pat
     for key in KEYS:  # setenv first so monkeypatch undoes what load_dotenv writes
         monkeypatch.setenv(key, "x")
         monkeypatch.delenv(key)
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)  # would skip the real load
     (tmp_path / ".env").write_text(
         "LINE_CHANNEL_SECRET=from-file\nLINE_CHANNEL_ACCESS_TOKEN=tok\nCLAUDE_MODEL=\n"
         "CLAUDE_EFFORT=high\n", encoding="utf-8")
