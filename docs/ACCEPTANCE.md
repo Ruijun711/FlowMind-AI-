@@ -15,6 +15,7 @@ New-Item -ItemType Directory -Force eval\results | Out-Null
 
 - **通過**：至少 18/20。腳本結束碼 0 表示通過。
 - **第 5 題另列**：訊息寫「12月22日（一）」，但當天是星期二。輸出最後的「另列 #5」要分開記錄，答對只代表選了數字日期，不代表能辨認矛盾。
+- **比較其他模型**：加上 `--model`，例如 `--model claude-haiku-5-5 --out eval\results\haiku-2026-12-19.json`。每個模型分開跑、分開存檔。腳本只看參數，不讀 `.env` 的 `CLAUDE_MODEL`，開始前會印出模型、effort 和是否啟用備援模型，付費前請先核對。
 - **結果檔不會被覆寫**：`--out` 指向已存在的檔案時，腳本在付費前就停止，要覆寫請加 `--force`。完整結果寫好後才取代原檔，中途中斷時舊檔不變。兩次評估同時寫同一個新檔名時，沒加 `--force` 的後完成者不會覆蓋前者。結果無法放到目標位置時，腳本會印出保留完整結果的暫存檔路徑。
 - **單題呼叫失敗**（例如 API 暫時過載）算答錯，腳本會繼續跑完，不浪費已付費的結果。
 - **輸出也會列出辨識耗時**的中位數與最長值，可預估 FM-06 的 LINE 回覆等待時間。
@@ -36,6 +37,7 @@ New-Item -ItemType Directory -Force eval\results | Out-Null
 INFO:flowmind.app:timing kind=text outcome=card extract_ms=6120 reply_ok=True line_to_reply_ms=6480
 ```
 
+- `outcome`：`card` 為行程卡片，`no_event` 為沒有行程，`bad_date` 為看起來有行程但日期無法辨識，`failed` 與 `error` 為辨識失敗。
 - `line_to_reply_ms`：LINE 收到訊息到送出回覆的時間。
 - `reply_ok=False` 表示程式沒有取得 LINE 回覆成功的確認，常見原因是處理太久導致 reply token 過期。LINE 仍可能已送出，請核對手機是否收到卡片，並由開發者確認失敗原因。
 

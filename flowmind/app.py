@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 MSG_NO_EVENT = "沒有在這則訊息裡找到行程。可以再轉傳一次，或補上日期和時間。"
 MSG_ERROR = "暫時無法辨識，請稍後再試一次。"
 MSG_TEXT_ONLY = "目前只支援文字訊息，請轉傳文字內容。"
+MSG_BAD_DATE = "這則訊息看起來有行程，但日期或時間無法辨識。請補上明確的日期和時間，再傳一次。"
 MSG_CALENDAR_UNKNOWN = ("寫入 Google 日曆失敗或沒有回應，無法確定是否已經寫入。"
                         "請先到日曆查看；沒有這筆行程時，再按一次「加入日曆」。")
 MSG_ADDED_AFTER_IGNORE = ("先前按下的「加入日曆」已在 Google 日曆建立這筆行程，但你之後選了忽略。"
@@ -85,6 +86,8 @@ def create_app(
             outcome, message = "error", cards.text(MSG_ERROR)
         elif result.failed:
             outcome, message = "failed", cards.text(MSG_ERROR)
+        elif result.draft is None and result.claimed_event:  # unusable date is not "no event"
+            outcome, message = "bad_date", cards.text(MSG_BAD_DATE)
         elif result.draft is None:
             outcome, message = "no_event", cards.text(MSG_NO_EVENT)
         else:

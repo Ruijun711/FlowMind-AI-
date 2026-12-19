@@ -225,3 +225,46 @@ def test_read_only_target_with_force_fails_before_any_paid_call(monkeypatch, tmp
         assert calls == [] and "唯讀" in str(err)
     finally:
         os.chmod(target, stat.S_IREAD | stat.S_IWRITE)
+
+
+# ---- choosing the model to evaluate -----------------------------------------
+def run_with_model(monkeypatch, capsys, tmp_path, extra_args):
+    samples = run_eval.load_samples(SAMPLES)
+    calls = []
+
+    def parse(**kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            assert "模型 " in capsys.readouterr().out  # header printed before the first paid call
+        s = samples[len(calls) - 1]
+        return response(parsed=output(s["is_event"], s.get("start", ""), s.get("all_day", False)))
+
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(parse=parse)))
+    monkeypatch.setattr("anthropic.Anthropic", lambda *a, **k: client)
+    target = tmp_path / "r.json"
+    monkeypatch.setattr(sys, "argv", ["run_eval.py", str(SAMPLES), "--out", str(target), *extra_args])
+    with pytest.raises(SystemExit):
+        run_eval.main()
+    return calls, json.loads(target.read_text(encoding="utf-8"))
+
+
+def test_model_and_effort_flags_reach_every_call_and_the_record(monkeypatch, capsys, tmp_path):
+    calls, data = run_with_model(monkeypatch, capsys, tmp_path,
+                                 ["--model", "claude-haiku-5-5", "--effort", "low"])
+    assert len(calls) == 20
+    assert all(c["model"] == "claude-haiku-5-5" and c["output_config"] == {"effort": "low"} for c in calls)
+    assert all("fallbacks" not in c for c in calls)
+    assert data["model"] == "claude-haiku-5-5" and data["effort"] == "low" and data["fallbacks"] is False
+
+
+def test_env_model_setting_does_not_change_what_is_evaluated(monkeypatch, capsys, tmp_path):
+    """Codex: setting CLAUDE_MODEL in .env must not silently change the paid model."""
+    monkeypatch.setenv("CLAUDE_MODEL", "claude-haiku-5-5")
+    calls, data = run_with_model(monkeypatch, capsys, tmp_path, [])
+    assert all(c["model"] == "claude-opus-5-5" and c["fallbacks"] == "default" for c in calls)
+    assert data["model"] == "claude-opus-5-5" and data["fallbacks"] is True
+
+
+def test_unknown_effort_is_rejected_before_any_paid_call(monkeypatch, tmp_path):
+    calls, _ = no_paid_calls(monkeypatch, [str(SAMPLES), "--effort", "ultra"])
+    assert calls == []

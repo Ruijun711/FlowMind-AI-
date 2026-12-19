@@ -3,7 +3,10 @@
 Reference time is fixed at 2026-12-16 10:00 (Wed, Asia/Taipei) so expected answers stay valid.
 Calls the Claude API once per sample (costs money).
 
-Usage: python eval/run_eval.py [samples.jsonl] [--out results.json] [--force]
+Usage: python eval/run_eval.py [samples.jsonl] [--model M] [--effort E] [--out results.json] [--force]
+
+The model and effort come only from --model/--effort (defaults: ClaudeExtractor's), never from
+.env, and are printed before the first paid call so the run being paid for is visible.
 
 Samples with a "note" field (e.g. #5, whose weekday contradicts its date) are scored as usual
 and also listed separately, so a pass there is not read as handling the contradiction.
@@ -97,10 +100,12 @@ def _commit(tmp: str, path: Path, force: bool) -> None:
 
 
 def main() -> None:
-    from flowmind.extractor import ClaudeExtractor
+    from flowmind.extractor import FALLBACK_MODELS, ClaudeExtractor
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("samples", nargs="?", default=str(Path(__file__).with_name("samples.jsonl")))
+    parser.add_argument("--model", default="claude-opus-5-5", help="Claude model id to evaluate")
+    parser.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
     parser.add_argument("--out", help="write per-sample results as JSON")
     parser.add_argument("--force", action="store_true", help="allow --out to replace an existing file")
     args = parser.parse_args(sys.argv[1:])
@@ -108,7 +113,9 @@ def main() -> None:
     samples_path = Path(args.samples)
     samples = load_samples(samples_path)
     out_path = prepare_out(args.out, samples_path, args.force) if args.out else None  # before paying
-    extractor = ClaudeExtractor()
+    extractor = ClaudeExtractor(model=args.model, effort=args.effort)
+    fallback = "有" if args.model in FALLBACK_MODELS else "無"
+    print(f"模型 {args.model}｜effort {args.effort}｜拒答時自動改用備援模型：{fallback}｜共 {len(samples)} 題")
     correct, rows = 0, []
     for s in samples:
         started = time.perf_counter()
@@ -140,7 +147,7 @@ def main() -> None:
     if out_path:
         write_atomic(out_path, force=args.force, text=json.dumps({
             "reference_now": REFERENCE_NOW.isoformat(), "model": extractor.model,
-            "effort": extractor.effort, "correct": correct, "total": len(samples),
+            "effort": extractor.effort, "fallbacks": args.model in FALLBACK_MODELS, "correct": correct, "total": len(samples),
             "passed": passed, "samples": rows}, ensure_ascii=False, indent=2))
     sys.exit(0 if passed else 1)
 

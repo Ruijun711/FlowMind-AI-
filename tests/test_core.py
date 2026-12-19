@@ -292,3 +292,16 @@ def test_upgrade_from_previous_version_adds_calendar_written_and_keeps_state(tmp
         assert got.status == status and got.write_version == 1 and got.calendar_written is False
     assert store.claim_insert("p", "U1", "a") and store.finish_insert("p", "") == "confirmed"
     assert store.get("p").calendar_written
+
+
+
+@pytest.mark.parametrize("model, with_fallback", [
+    ("claude-opus-5-5", True), ("claude-sonnet-5-5", True), ("claude-haiku-5-5", False),
+    ("some-future-model", False),
+])
+def test_fallback_parameters_only_for_models_that_accept_them(model, with_fallback):
+    client, msgs = fake_client(SimpleNamespace(stop_reason="end_turn", parsed_output=out()))
+    ClaudeExtractor(client=client, model=model, effort="low").extract("明天開會", NOW)
+    call = msgs.calls[-1]
+    assert call["model"] == model and call["output_config"] == {"effort": "low"}
+    assert ("fallbacks" in call) == with_fallback and ("betas" in call) == with_fallback

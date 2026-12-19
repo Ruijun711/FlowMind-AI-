@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from flowmind.app import (MSG_CALENDAR_CONFLICT, MSG_CALENDAR_UNKNOWN, MSG_ERROR, MSG_IN_PROGRESS,
-                          MSG_ADDED_AFTER_IGNORE, MSG_LEGACY_DRAFT, MSG_NO_EVENT, create_app)
+                          MSG_ADDED_AFTER_IGNORE, MSG_BAD_DATE, MSG_LEGACY_DRAFT, MSG_NO_EVENT, create_app)
 from flowmind.calendar_client import CalendarConflict
 from flowmind.extractor import ClaudeExtractor, ExtractResult
 from flowmind.models import TAIPEI, EventDraft, ExtractionOutput
@@ -152,13 +152,16 @@ def fake_provider(stop_reason, parsed_output):
 
 CHAT_OUTPUT = ExtractionOutput(is_event=False, title="", start="", end="", all_day=False,
                                location="", confidence="high", reason="refusal")
+BAD_DATE_OUTPUT = ExtractionOutput(is_event=True, title="聚餐", start="下週某天", end="", all_day=False,
+                                   location="", confidence="low", reason="日期不明")
 
 
 @pytest.mark.parametrize("stop_reason, parsed_output, expected", [
     ("refusal", None, MSG_ERROR),
     ("max_tokens", None, MSG_ERROR),
     ("end_turn", CHAT_OUTPUT, MSG_NO_EVENT),  # genuine chat, even with reason text "refusal"
-], ids=["refusal", "max_tokens_no_output", "genuine_chat"])
+    ("end_turn", BAD_DATE_OUTPUT, MSG_BAD_DATE),  # model says event, date unusable: not "no event"
+], ids=["refusal", "max_tokens_no_output", "genuine_chat", "event_with_unusable_date"])
 def test_model_outcome_reply_without_draft_or_calendar(tmp_path, stop_reason, parsed_output, expected):
     extractor = ClaudeExtractor(client=fake_provider(stop_reason, parsed_output))
     client, line, cal, store = make_app(tmp_path, extractor)
@@ -658,3 +661,13 @@ def test_late_success_without_link_then_reclick_does_not_write_again(env):
     assert stored.status == "confirmed" and stored.calendar_written and stored.calendar_link == ""
     post(client, postback("confirm", draft_id, token="r9"))
     assert "已經加入日曆了" in line.replies[-1][1][0]["text"] and cal.calls == 1
+
+
+
+def test_unusable_date_is_logged_as_bad_date_not_no_event(tmp_path, caplog):
+    extractor = ClaudeExtractor(client=fake_provider("end_turn", BAD_DATE_OUTPUT))
+    client, line, cal, store = make_app(tmp_path, extractor)
+    with caplog.at_level("INFO"):
+        post(client, text_event("改天找時間聚餐"))
+    assert "outcome=bad_date" in caplog.text and "改天" not in caplog.text
+    assert store.created == []

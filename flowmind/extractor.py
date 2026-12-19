@@ -13,6 +13,10 @@ from .models import TAIPEI, WEEKDAYS_ZH, EventDraft, ExtractionOutput
 log = logging.getLogger(__name__)
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Models that accept server-side refusal fallbacks. Others (e.g. claude-haiku-5-5) get no
+# fallback parameters: a refusal there is simply reported as a failed extraction.
+FALLBACK_MODELS = frozenset({"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
+                             "claude-fable-5-2", "claude-fable-5-1"})
 
 SYSTEM_PROMPT = """你是行程辨識助理。使用者會轉傳一則聊天訊息或通知給你，請找出其中「一個」可以放進行事曆的行程或期限。
 
@@ -59,11 +63,12 @@ class ClaudeExtractor:
         self.effort = effort
 
     def extract(self, text: str, now: datetime) -> ExtractResult:
+        fallback = ({"betas": [FALLBACK_BETA], "fallbacks": "default"}  # re-run if this one declines
+                    if self.model in FALLBACK_MODELS else {})
         response = self.client.beta.messages.parse(
             model=self.model,
             max_tokens=16000,
-            betas=[FALLBACK_BETA],
-            fallbacks="default",  # re-run on a fallback model if this one declines
+            **fallback,
             system=SYSTEM_PROMPT,
             output_config={"effort": self.effort},
             output_format=ExtractionOutput,
