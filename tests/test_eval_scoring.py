@@ -272,10 +272,10 @@ def test_model_and_effort_flags_reach_every_call_and_the_record(monkeypatch, cap
 
 def test_env_model_setting_does_not_change_what_is_evaluated(monkeypatch, capsys, tmp_path):
     """Codex: setting CLAUDE_MODEL in .env must not silently change the paid model."""
-    monkeypatch.setenv("CLAUDE_MODEL", "claude-haiku-5-5")
+    monkeypatch.setenv("CLAUDE_MODEL", "claude-opus-5-5")
     calls, data = run_with_model(monkeypatch, capsys, tmp_path, [])
-    assert all(c["model"] == "claude-opus-5-5" and c["fallbacks"] == "default" for c in calls)
-    assert data["model"] == "claude-opus-5-5" and data["fallbacks"] is True
+    assert all(c["model"] == "claude-haiku-5-5" and "fallbacks" not in c for c in calls)
+    assert data["model"] == "claude-haiku-5-5" and data["fallbacks"] is False
 
 
 def test_unknown_effort_is_rejected_before_any_paid_call(monkeypatch, tmp_path):

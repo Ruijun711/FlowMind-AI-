@@ -116,7 +116,7 @@ FlowMind 只在啟動時讀一次設定。
 | `LINE_CHANNEL_ACCESS_TOKEN` | 第 1 步的 Channel access token |
 | `ANTHROPIC_API_KEY` | Claude Console 建立的 API 金鑰 |
 | `GOOGLE_CALENDAR_ID` | 第 2-1 步的測試日曆 ID，**不要留 `primary` 或空白**，兩者都會寫進主要日曆 |
-| `CLAUDE_MODEL` | FM-05 選定的模型；還沒跑 FM-05 就維持 `claude-opus-5-5` |
+| `CLAUDE_MODEL` | FM-05 選定 `claude-haiku-5-5` |
 | `ALLOWED_LINE_USER_IDS` | 先留空，第 7 步再填 |
 
 其他項目維持預設。等號前後不要加空格或引號，存檔。

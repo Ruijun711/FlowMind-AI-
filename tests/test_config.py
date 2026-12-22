@@ -19,7 +19,7 @@ def env(monkeypatch):
 
 
 DEFAULTS = {"db_path": "flowmind.db", "google_token_path": "token.json",
-            "google_calendar_id": "primary", "claude_model": "claude-opus-5-5",
+            "google_calendar_id": "primary", "claude_model": "claude-haiku-5-5",
             "claude_effort": "medium"}
 NAMES = {"db_path": "FLOWMIND_DB_PATH", "google_token_path": "GOOGLE_TOKEN_PATH",
          "google_calendar_id": "GOOGLE_CALENDAR_ID", "claude_model": "CLAUDE_MODEL",
@@ -126,7 +126,7 @@ def test_dotenv_file_does_not_override_existing_environment(monkeypatch, tmp_pat
     s = config.load_settings()
     assert s.line_channel_secret == "from-file"
     assert s.claude_effort == "low"
-    assert s.claude_model == "claude-opus-5-5"
+    assert s.claude_model == "claude-haiku-5-5"
 
 
 def test_filled_api_key_is_kept(env):

@@ -107,7 +107,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("samples", nargs="?", default=str(Path(__file__).with_name("samples.jsonl")))
-    parser.add_argument("--model", default="claude-opus-5-5", help="Claude model id to evaluate")
+    parser.add_argument("--model", default="claude-haiku-5-5", help="Claude model id to evaluate")
     parser.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
     parser.add_argument("--no-fallback", action="store_true",
                         help="do not request server-side refusal fallbacks (measure the model alone)")

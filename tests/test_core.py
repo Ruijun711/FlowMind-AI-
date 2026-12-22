@@ -72,9 +72,9 @@ def test_extractor_sends_date_table_and_parses():
     result = ClaudeExtractor(client=client).extract("下禮拜三晚上七點聚餐", NOW)
     assert result.draft.start.startswith("2026-12-23T19:00")
     call = msgs.calls[0]
-    assert call["model"] == "claude-opus-5-5"
+    assert call["model"] == "claude-haiku-5-5"
     assert call["output_format"] is ExtractionOutput
-    assert call["fallbacks"] == "default"
+    assert "fallbacks" not in call and "betas" not in call
     prompt = call["messages"][0]["content"]
     assert "2026-12-16 10:00（星期三" in prompt and "2026-12-23(三)" in prompt
 

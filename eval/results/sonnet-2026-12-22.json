@@ -1,0 +1,212 @@
+{
+  "reference_now": "2026-12-16T10:00:00+08:00",
+  "model": "claude-sonnet-5-5",
+  "effort": "medium",
+  "fallbacks": false,
+  "fallback_count": 0,
+  "correct": 20,
+  "total": 20,
+  "passed": true,
+  "samples": [
+    {
+      "id": 1,
+      "ok": true,
+      "expected": "2026-12-17T19:30",
+      "got": "2026-12-17T19:30:00+08:00",
+      "ms": 1507,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 2,
+      "ok": true,
+      "expected": "2026-12-18T14:00",
+      "got": "2026-12-18T14:00:00+08:00",
+      "ms": 1208,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 3,
+      "ok": true,
+      "expected": "2026-12-23T19:00",
+      "got": "2026-12-23T19:00:00+08:00",
+      "ms": 1347,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 4,
+      "ok": true,
+      "expected": "2026-12-24T20:00",
+      "got": "2026-12-24T20:00:00+08:00",
+      "ms": 1153,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 5,
+      "ok": true,
+      "expected": "2026-12-22T10:30",
+      "got": "2026-12-22T10:30:00+08:00",
+      "ms": 1370,
+      "note": "訊息寫星期一，但 2026-12-22 是星期二；以數字日期計分",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 6,
+      "ok": true,
+      "expected": "2026-12-18T12:00",
+      "got": "2026-12-18T12:00:00+08:00",
+      "ms": 1509,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 7,
+      "ok": true,
+      "expected": "2027-01-08",
+      "got": "2027-01-08",
+      "ms": 1242,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 8,
+      "ok": true,
+      "expected": "2026-12-19T09:30",
+      "got": "2026-12-19T09:30:00+08:00",
+      "ms": 1182,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 9,
+      "ok": true,
+      "expected": "2026-12-21T18:00",
+      "got": "2026-12-21T18:00:00+08:00",
+      "ms": 1232,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 10,
+      "ok": true,
+      "expected": "無行程",
+      "got": "無行程",
+      "ms": 924,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 11,
+      "ok": true,
+      "expected": "2026-12-30T10:00",
+      "got": "2026-12-30T10:00:00+08:00",
+      "ms": 1150,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 12,
+      "ok": true,
+      "expected": "2026-12-28T15:00",
+      "got": "2026-12-28T15:00:00+08:00",
+      "ms": 1340,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 13,
+      "ok": true,
+      "expected": "2026-12-17T21:00",
+      "got": "2026-12-17T21:00:00+08:00",
+      "ms": 1270,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 14,
+      "ok": true,
+      "expected": "2026-12-29T15:00",
+      "got": "2026-12-29T15:00:00+08:00",
+      "ms": 1791,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 15,
+      "ok": true,
+      "expected": "2026-12-31T22:00",
+      "got": "2026-12-31T22:00:00+08:00",
+      "ms": 1430,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 16,
+      "ok": true,
+      "expected": "2027-01-03",
+      "got": "2027-01-03",
+      "ms": 1185,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 17,
+      "ok": true,
+      "expected": "無行程",
+      "got": "無行程",
+      "ms": 976,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 18,
+      "ok": true,
+      "expected": "2026-12-16T16:30",
+      "got": "2026-12-16T16:30:00+08:00",
+      "ms": 1258,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 19,
+      "ok": true,
+      "expected": "2026-12-25T18:00",
+      "got": "2026-12-25T18:00:00+08:00",
+      "ms": 1198,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    },
+    {
+      "id": 20,
+      "ok": true,
+      "expected": "2026-12-18T20:00",
+      "got": "2026-12-18T20:00:00+08:00",
+      "ms": 1107,
+      "note": "",
+      "served_model": "claude-sonnet-5-5",
+      "fallback": false
+    }
+  ]
+}

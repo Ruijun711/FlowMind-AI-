@@ -91,7 +91,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
 若要保存這次付費執行的結果，在指令最後加上 `--out eval\results\<日期>.json`。單題呼叫失敗會算答錯並繼續跑完。第 5 題的星期與日期互相矛盾，結果會另外列出。完整的實測與試用流程見 [實測與試用手冊](docs/ACCEPTANCE.md)。
 
-基準時間固定為 2026-12-16 10:00（台北）。至少 **18/20** 才達標。計分檢查是否有行程、全天狀態、日期及開始時間，不評標題、地點或結束時間。評估的模型只看 `--model` 和 `--effort` 參數（預設 `claude-opus-5-5`、`medium`），不讀 `.env` 的 `CLAUDE_MODEL`，開始呼叫前會先印出模型。要比較其他模型，例如加上 `--model claude-haiku-5-5 --out eval\results\haiku.json`。`claude-haiku-5-5` 不支援拒答時自動改用備援模型，被拒絕時直接算辨識失敗。
+基準時間固定為 2026-12-16 10:00（台北）。至少 **18/20** 才達標。計分檢查是否有行程、全天狀態、日期及開始時間，不評標題、地點或結束時間。評估的模型只看 `--model` 和 `--effort` 參數（預設 `claude-haiku-5-5`、`medium`），不讀 `.env` 的 `CLAUDE_MODEL`，開始呼叫前會先印出模型。要比較其他模型，例如加上 `--model claude-haiku-5-5 --out eval\results\haiku.json`。`claude-haiku-5-5` 不支援拒答時自動改用備援模型，被拒絕時直接算辨識失敗。
 
 ## 資料流與已知限制
 

@@ -16,7 +16,7 @@ class Settings:
     db_path: str = "flowmind.db"
     google_token_path: str = "token.json"
     google_calendar_id: str = "primary"
-    claude_model: str = "claude-opus-5-5"
+    claude_model: str = "claude-haiku-5-5"
     claude_effort: str = "medium"
 
 
@@ -59,6 +59,6 @@ def load_settings() -> Settings:
         db_path=_optional("FLOWMIND_DB_PATH", "flowmind.db"),
         google_token_path=_optional("GOOGLE_TOKEN_PATH", "token.json"),
         google_calendar_id=_optional("GOOGLE_CALENDAR_ID", "primary"),
-        claude_model=_optional("CLAUDE_MODEL", "claude-opus-5-5"),
+        claude_model=_optional("CLAUDE_MODEL", "claude-haiku-5-5"),
         claude_effort=_optional("CLAUDE_EFFORT", "medium"),
     )

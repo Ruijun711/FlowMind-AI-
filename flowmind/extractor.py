@@ -60,7 +60,7 @@ def build_user_prompt(text: str, now: datetime, days: int = 28) -> str:
 
 class ClaudeExtractor:
     def __init__(self, client: anthropic.Anthropic | None = None,
-                 model: str = "claude-opus-5-5", effort: str = "medium", fallbacks: bool = True) -> None:
+                 model: str = "claude-haiku-5-5", effort: str = "medium", fallbacks: bool = True) -> None:
         if client is None:
             normalize_anthropic_api_key()  # the eval builds this without load_settings()
             client = anthropic.Anthropic()
